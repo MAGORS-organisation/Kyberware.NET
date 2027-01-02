@@ -47,7 +47,7 @@ public readonly record struct EdgeRateLimitPartition(EdgeRateLimitKind Kind, str
 /// </summary>
 /// <remarks>
 /// <para>
-/// The resolve limits are keyed by network prefix — a <c>/24</c> for IPv4 and a <c>/48</c> for IPv6 —
+/// The limit over all resolves is keyed by network prefix — a <c>/24</c> for IPv4 and a <c>/48</c> for IPv6 —
 /// and not by address. The reason is arithmetic: a residential IPv6 allocation is a <c>/56</c> or a
 /// <c>/64</c>, so an attacker with one line has billions of addresses and, keyed by address, billions
 /// of independent budgets. A <c>/48</c> is the smallest block a site is normally allocated, which
@@ -99,7 +99,7 @@ public static class EdgeRateLimitPartitions
     }
 
     /// <summary>
-    /// Returns the per-client key the QR limit is counted under (that limit is keyed by IP).
+    /// Returns the per-client key of the QR limit and of the budget for slugs that do not exist.
     /// </summary>
     /// <remarks>
     /// The exact address for IPv4. For IPv6 the <c>/64</c>: one subscriber is routinely handed a whole

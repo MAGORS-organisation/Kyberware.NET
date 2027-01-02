@@ -183,8 +183,7 @@ public sealed class VerificationReportTests
     }
 
     [Theory]
-    [InlineData("dns.unresolved", "dns", true, "Create a DNS record (A, AAAA or CNAME) for go.example.com that points at your Kyberware edge.")]
-    [InlineData("dns.private_address", "dns", true, "Point go.example.com at a public address of your Kyberware edge; phones cannot reach private addresses.")]
+    [InlineData("dns.unresolved", "dns", true, "Create a DNS record (A, AAAA or CNAME) for go.example.com that points at a public address of your Kyberware edge; phones cannot reach private addresses.")]
     [InlineData("dns.internal_name", "dns", true, "Use a public domain name; internal names cannot serve links.")]
     [InlineData("tls.unreachable", "tls", true, "Make sure https://go.example.com answers with a valid certificate from a public certificate authority.")]
     [InlineData("well_known.redirect", "aasa", true, "Serve " + Apple + " on go.example.com directly, without a redirect.")]

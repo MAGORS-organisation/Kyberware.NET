@@ -40,8 +40,8 @@ public sealed record ResolveRequest
     public string? ClaimCode { get; init; }
 
     /// <summary>
-    /// Hash of the user account identifier, used to reconcile an anonymous web session with a
-    /// login (S2). The SDK sends a hash, never the account identifier itself.
+    /// Login key of the user account, used to reconcile an anonymous web session with a login (S2). It is a secret that the
+    /// server of the tenant makes, never the account identifier itself.
     /// </summary>
     public string? LoginKey { get; init; }
 

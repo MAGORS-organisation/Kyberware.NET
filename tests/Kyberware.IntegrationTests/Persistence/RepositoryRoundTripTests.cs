@@ -144,13 +144,21 @@ public sealed class RepositoryRoundTripTests(KyberwareInfrastructureFixture infr
         Assert.Equal(["EE:FF"], read.PlaySigningFingerprints);
         Assert.Equal("example", read.CustomScheme);
 
-        IReadOnlyList<Kyberware.Domain.WellKnown.AndroidAppEntry> entries = await apps.GetAssetLinkEntriesAsync(host, Ct);
+        IReadOnlyList<Kyberware.Domain.WellKnown.AndroidAppEntry> entries = await apps.GetAssetLinkEntriesAsync(domainId, Ct);
 
         Assert.Single(entries);
         Assert.Equal("sk.example.app", entries[0].PackageName);
 
-        IReadOnlyList<App> forHost = await apps.ListForHostAsync(host, AppRepository.AndroidPlatform, Ct);
-        Assert.Single(forHost);
+        IReadOnlyList<App> forDomain = await apps.ListForDomainAsync(domainId, AppRepository.AndroidPlatform, Ct);
+        Assert.Single(forDomain);
+
+        // A domain that differs from this one only in a label that the normalization removes.
+        Guid other = await TestSeed.TenantAsync(Database, "app-rt-other", cancellationToken: Ct);
+        Guid otherDomain = await TestSeed.DomainAsync(Database, other, "www." + host, cancellationToken: Ct);
+        await using ControlPlaneScope otherScope = ControlPlaneScope.Open(Database, other);
+        AppRepository otherApps = otherScope.Resolve<AppRepository>();
+        Assert.Empty(await otherApps.GetAssetLinkEntriesAsync(otherDomain, Ct));
+        Assert.Empty(await otherApps.GetAssetLinkEntriesAsync(domainId, Ct));
     }
 
     [RequiresDockerFact]
@@ -206,7 +214,7 @@ public sealed class RepositoryRoundTripTests(KyberwareInfrastructureFixture infr
         Assert.Equal(2, revisions[0].Version);
         Assert.Equal("extended by a week", revisions[0].ChangeNote);
 
-        LinkSnapshot? snapshot = await links.GetSnapshotAsync(host, "SUMMERSALE", Ct);
+        LinkSnapshot? snapshot = await links.GetSnapshotAsync(id, Ct);
 
         Assert.NotNull(snapshot);
         Assert.Equal(id, snapshot.Id);
@@ -315,11 +323,12 @@ public sealed class RepositoryRoundTripTests(KyberwareInfrastructureFixture infr
         await using ControlPlaneScope scope = ControlPlaneScope.Open(Database, tenantId);
         WebhookSubscription subscription = await AddFailureSubscriptionAsync(scope, tenantId);
 
-        await scope.Resolve<DomainRepository>().RecordVerificationRunAsync(
+        Assert.True(await scope.Resolve<DomainRepository>().RecordVerificationRunAsync(
             domainId,
+            await HostAsync(domainId),
             [FailedTlsCheck(domainId)],
             FailureEvent(),
-            Ct);
+            Ct));
 
         Assert.Equal(1L, await VerificationCountAsync(domainId));
         Assert.Equal(
@@ -339,11 +348,14 @@ public sealed class RepositoryRoundTripTests(KyberwareInfrastructureFixture infr
         await using ControlPlaneScope scope = ControlPlaneScope.Open(Database, tenantId);
         WebhookSubscription subscription = await AddFailureSubscriptionAsync(scope, tenantId);
 
+        string host = await HostAsync(domainId);
+
         await using (await OutboxRefusal.BeginAsync(Database.DataSource, subscription.Id, Ct))
         {
             _ = await Assert.ThrowsAnyAsync<DbUpdateException>(
                 () => scope.Resolve<DomainRepository>().RecordVerificationRunAsync(
                     domainId,
+                    host,
                     [FailedTlsCheck(domainId)],
                     FailureEvent(),
                     Ct));
@@ -371,7 +383,7 @@ public sealed class RepositoryRoundTripTests(KyberwareInfrastructureFixture infr
         await using ControlPlaneScope scope = ControlPlaneScope.Open(Database, tenantId);
         AbuseRepository abuse = scope.Resolve<AbuseRepository>();
 
-        AbuseReport? report = await abuse.CreateReportAsync(linkId, "phishing", "looks like a bank", [9, 9, 9], Ct);
+        AbuseReport? report = await abuse.CreateReportAsync(Guid.CreateVersion7(), DateTimeOffset.UtcNow, linkId, "phishing", "looks like a bank", [9, 9, 9], Ct);
 
         Assert.NotNull(report);
         Assert.Equal("phishing", report.Reason);
@@ -651,6 +663,9 @@ public sealed class RepositoryRoundTripTests(KyberwareInfrastructureFixture infr
         Guid domainId = await TestSeed.DomainAsync(Database, tenantId, TestSeed.UniqueHost(name), cancellationToken: Ct);
         return (tenantId, domainId);
     }
+
+    private async Task<string> HostAsync(Guid domainId) =>
+        (await Sql.ScalarAsync<string>(Database.DataSource, "SELECT host::text FROM domains WHERE id = $1", [domainId], Ct))!;
 
     private Task<long> VerificationCountAsync(Guid domainId) =>
         Sql.ScalarAsync<long>(

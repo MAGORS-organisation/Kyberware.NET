@@ -183,6 +183,101 @@ public sealed class MaxMindGeoIpResolverTests : IDisposable
     }
 
     [Fact]
+    public void AFileThatDoesNotFitIntoTheMemory_KeepsTheLoadedDatabase_AndIsNotReadAgain()
+    {
+        Install(Country("SK"));
+        long size = new FileInfo(DatabasePath).Length;
+        using MaxMindGeoIpResolver resolver = Create(memoryLimit: MaxMindGeoIpResolver.ReservedBytes + (3 * size));
+
+        Install(Padded(Country("CZ"), (2 * size) + 1), later: 1);
+
+        // Nobody can open the file now, so a try to read it would fail for another reason.
+        using (new FileStream(DatabasePath, FileMode.Open, FileAccess.Read, FileShare.None))
+        {
+            Assert.False(resolver.Reload());
+            Assert.False(resolver.Reload());
+        }
+
+        Assert.Equal("SK", resolver.Resolve(Client)?.Country);
+        Assert.Single(_log.Events, 1012);
+        Assert.Contains("KYBERWARE_EDGE_MEMORY", _log.Exceptions[^1]?.Message, StringComparison.Ordinal);
+
+        Install(Padded(Country("CZ"), 2 * size), later: 2);
+
+        Assert.True(resolver.Reload(), "the largest file that fits beside the loaded one");
+        Assert.Equal("CZ", resolver.Resolve(Client)?.Country);
+    }
+
+    [Fact]
+    public void AtTheStart_AFileThatDoesNotFitIntoTheMemory_IsNoDatabase()
+    {
+        Install(Country("SK"));
+        using MaxMindGeoIpResolver resolver = Create(
+            memoryLimit: MaxMindGeoIpResolver.ReservedBytes + new FileInfo(DatabasePath).Length - 1);
+
+        Assert.False(resolver.IsAvailable);
+        Assert.Null(resolver.Resolve(Client));
+        Assert.Single(_log.Events, 1012);
+    }
+
+    /// <summary>The system gives a link the length of its own path, and the time of its own creation.</summary>
+    [Fact]
+    public void ALink_HasTheSizeAndTheTimeOfItsFile()
+    {
+        Assert.SkipWhen(OperatingSystem.IsWindows(), "Windows permits a link only to some users.");
+
+        string file = Path.Combine(_directory, "GeoLite2-Country.mmdb");
+        File.WriteAllBytes(file, Country("SK"));
+        _ = File.CreateSymbolicLink(DatabasePath, file);
+        long size = new FileInfo(file).Length;
+
+        using MaxMindGeoIpResolver small = Create(memoryLimit: MaxMindGeoIpResolver.ReservedBytes + size - 1);
+        Assert.False(small.IsAvailable);
+
+        using MaxMindGeoIpResolver resolver = Create(memoryLimit: MaxMindGeoIpResolver.ReservedBytes + (2 * size));
+        Assert.Equal("SK", resolver.Resolve(Client)?.Country);
+
+        File.WriteAllBytes(file, Country("CZ"));
+        File.SetLastWriteTimeUtc(file, DateTime.UtcNow.AddMinutes(1));
+        Assert.True(resolver.Reload());
+        Assert.Equal("CZ", resolver.Resolve(Client)?.Country);
+    }
+
+    /// <summary>The library never releases the copy of a file that it refuses, so each one leaves less room.</summary>
+    [Fact]
+    public void TheCopiesOfRefusedFiles_CountAsUsedMemory()
+    {
+        byte[] damaged = WithDamagedMetadata(Country("SK"));
+        Install(damaged);
+        using MaxMindGeoIpResolver resolver = Create(memoryLimit: MaxMindGeoIpResolver.ReservedBytes + (2 * damaged.Length));
+
+        Install(damaged, later: 1);
+        Assert.False(resolver.Reload());
+        Assert.DoesNotContain("KYBERWARE_EDGE_MEMORY", _log.Exceptions[^1]?.Message, StringComparison.Ordinal);
+
+        Install(damaged, later: 2);
+        Assert.False(resolver.Reload());
+        Assert.Contains("KYBERWARE_EDGE_MEMORY", _log.Exceptions[^1]?.Message, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// The runtime knows 75% of the limit of a container. The manual asks for 384 MiB, and for two times the size of a large
+    /// City edition more. Each such file must be there after the start and after each refresh.
+    /// </summary>
+    [Theory]
+    [InlineData(384, 8)]
+    [InlineData(384, 80)]
+    [InlineData(384 + (2 * 80), 80)]
+    [InlineData(384 + (2 * 130), 130)]
+    [InlineData(384 + (2 * 320), 320)]
+    public void TheMemoryOfTheManual_IsEnoughForTheFileAndForItsRefresh(int containerMiB, int fileMiB)
+    {
+        long known = ((long)containerMiB << 20) * 3 / 4;
+
+        Assert.True(known - MaxMindGeoIpResolver.ReservedBytes >= 2 * ((long)fileMiB << 20));
+    }
+
+    [Fact]
     public void AFileThatIsStillLocked_IsTriedAgain()
     {
         // The file is good. Only its owner has not released it yet, and this does not change its size or its time.
@@ -321,6 +416,17 @@ public sealed class MaxMindGeoIpResolverTests : IDisposable
     private static byte[] Country(string code) =>
         TestGeoIpDatabase.Build("GeoLite2-Country", Built, ("203.0.113.0/24", code, null));
 
+    /// <summary>The same database with zeros between its data and its metadata.</summary>
+    private static byte[] Padded(byte[] database, long length)
+    {
+        int marker = database.AsSpan().LastIndexOf("MaxMind.com"u8) - 3;
+        byte[] padded = new byte[length];
+        database.AsSpan(0, marker).CopyTo(padded);
+        database.AsSpan(marker).CopyTo(padded.AsSpan((int)length - (database.Length - marker)));
+
+        return padded;
+    }
+
     /// <summary>A file that looks like a database at its end, but whose metadata is not readable.</summary>
     private static byte[] WithDamagedMetadata(byte[] database)
     {
@@ -352,8 +458,8 @@ public sealed class MaxMindGeoIpResolverTests : IDisposable
         File.Move(temporary, DatabasePath, overwrite: true);
     }
 
-    private MaxMindGeoIpResolver Create(EdgeMetrics? metrics = null) =>
-        new(Options.Create(new GeoIpOptions { Path = DatabasePath }), metrics ?? _metrics, _clock, _log);
+    private MaxMindGeoIpResolver Create(EdgeMetrics? metrics = null, long memoryLimit = long.MaxValue) =>
+        new(Options.Create(new GeoIpOptions { Path = DatabasePath }), metrics ?? _metrics, _clock, _log, () => memoryLimit);
 
     /// <summary>A clock that stands still until the test moves it.</summary>
     private sealed class MovingClock : TimeProvider
@@ -371,6 +477,8 @@ public sealed class MaxMindGeoIpResolverTests : IDisposable
     {
         internal List<int> Events { get; } = [];
 
+        internal List<Exception?> Exceptions { get; } = [];
+
         public IDisposable? BeginScope<TState>(TState state)
             where TState : notnull => null;
 
@@ -381,6 +489,10 @@ public sealed class MaxMindGeoIpResolverTests : IDisposable
             EventId eventId,
             TState state,
             Exception? exception,
-            Func<TState, Exception?, string> formatter) => Events.Add(eventId.Id);
+            Func<TState, Exception?, string> formatter)
+        {
+            Events.Add(eventId.Id);
+            Exceptions.Add(exception);
+        }
     }
 }

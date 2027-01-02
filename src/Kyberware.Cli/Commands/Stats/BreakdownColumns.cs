@@ -34,10 +34,11 @@ internal static class BreakdownColumns
     }
 
     /// <summary>
-    /// The CSV columns: <c>from,to,dimension,key,clicks,installs,values,share</c>, the counted period in UTC on every
+    /// The CSV columns: <c>from,to,dimension,key,clicks,installs,values,share,values_truncated</c>, the counted period in UTC on every
     /// row, the API name of the dimension, the key as the server sent it (neutralized against spreadsheet formulas,
     /// like every text cell: visitors choose their language and referrer) and the conversion values as one text
     /// (<see cref="CurrencyAmount.ToText"/>), as in the CSV export of the server; empty where there is none.
+    /// <c>values_truncated</c> is <c>true</c> when the server left amounts out, and empty otherwise.
     /// </summary>
     /// <param name="apiDimension">The API name of the dimension.</param>
     /// <param name="counted">The counted period.</param>
@@ -59,6 +60,7 @@ internal static class BreakdownColumns
             new("installs", row => StatsFormat.Raw(row.Installs)),
             new("values", row => CurrencyAmount.ToText(row.Values)),
             new("share", row => StatsFormat.Raw(row.Share)),
+            new("values_truncated", row => row.ValuesTruncated is true ? "true" : null),
         ];
     }
 }

@@ -377,7 +377,11 @@ kyberware status --json
 
 ### Single Sign-On
 
-If your server has an identity provider, you can sign in with your own account in place of an API key:
+If your server has an identity provider, you can sign in with your own account in place of an API key.
+
+> **WARNING — Access for Another Person:** The server names the identity provider and the audience of your sign-in. A
+> server that is not yours can use them to get access to your server. Use only the address that your server operator gave
+> you, also if the CLI client asks no question.
 
 ```sh
 kyberware login --server https://kyberware.example.com --sso
@@ -390,11 +394,36 @@ kyberware login --server https://kyberware.example.com --sso
 | `kyberware login --device` | On a different device, with a code. The identity provider must permit this. |
 | `kyberware login --port <port>` | In your browser, with an answer on this port (1024 to 65535). Use it for an identity provider that needs a fixed redirect address. |
 
-The last three options include `--sso`. The option `--credential-store file` keeps the session in a file and not in the
-keyring.
+The last three options and `--audience` include `--sso`. The option `--credential-store file` keeps the session
+in a file and not in the keyring.
 
 The CLI client renews the session for as long as the identity provider permits it. `kyberware logout` also ends the
 session at the identity provider, if the provider has a revocation endpoint.
+
+**The question about the audience:** a token has an audience, and each server with this audience accepts the token. If the
+audience is the address that you gave with `--server`, the CLI client does not ask. For a different audience, the CLI
+client shows the server, the identity provider, the client ID, and the audience. Then it asks:
+`The server gets a token that each server with this audience accepts. Do you want to sign in to this server?`
+
+> **WARNING — Access for Another Person:** The server chooses the audience. If the address is not the address of your
+> server, its operator gets a token that your server accepts. Before you type `y`, compare the address and the audience
+> with the values of your server operator.
+
+- **Default answer:** no. The sign-in then ends with exit code 130, and the server gets no token.
+- **Next sign-in:** the profile keeps your answer. The CLI client asks again after a change of the server, the identity
+  provider, the client ID, or the audience.
+- **Answer in the command:** `--audience` has the audience that your server operator gave you. If the server names a
+  different audience, the sign-in ends with exit code 5. `--yes` does not answer this question:
+
+  ```sh
+  kyberware login --server https://kyberware.example.com --device --audience 6f0a1f5e-3c5f-4a55-9c55-0a1b2c3d4e5f
+  ```
+
+- **Without a terminal for the answer:** the sign-in needs `--audience`. Without it, the sign-in ends with exit code 2.
+
+The CLI client sends a new token to the server only if the `aud` of the token has the audience of the server. Otherwise,
+the command ends with exit code 4. When the CLI client renews a session, it compares with the audience of your last
+sign-in. Thus sign in again after your server operator changes the audience.
 
 A sign-in makes these connections. Your computer must reach the identity provider, and not only the server.
 
@@ -426,6 +455,12 @@ A sign-in makes these connections. Your computer must reach the identity provide
 - **Access tokens:** signed JWTs with the `token_type` Bearer. Opaque tokens, encrypted tokens, and DPoP do not work.
 - **Audience:** `aud` must have the `Audience` of the server. The CLI client sends this value in the parameter
   `audience`. If the identity provider ignores it, add an audience mapper, or add an API scope to `Scopes`.
+- **Value of the audience:** use the address that your users give with `--server`, for example
+  `https://kyberware.example.com`. Then no other server accepts the token, and the CLI client asks no question about the
+  audience. Give each server its own audience. After a change of the audience, each user must sign in again.
+- **Microsoft Entra ID:** an access token of version 2.0 has the application ID of the API as its `aud`. Register one API
+  for each Kyberware server, set `Audience` to its application ID, and add one of its scopes to `Scopes`. Give this ID to
+  your users: the CLI client asks about it at the first sign-in, and `--audience <application ID>` answers the question.
 - **Claims:** the access token has `kyberware_tenant`, the slug or the ID of the workspace. It also has
   `kyberware_role`: `owner`, `admin`, `editor`, or `viewer`. If `sub` is a GUID, the audit log shows it as the actor.
   Otherwise, it shows `oid`, for example with Microsoft Entra ID. If neither is a GUID, the audit log shows only that a
@@ -443,7 +478,7 @@ The server has these settings below `Kyberware:Identity:Oidc`:
 |---|---|---|---|
 | `Authority` | The issuer address of the identity provider. An empty value switches single sign-on off. | `KYBERWARE_OIDC_AUTHORITY` | `control.config.oidc.authority` |
 | `ClientId` | The ID of the public client. | `KYBERWARE_OIDC_CLIENT_ID` | `control.config.oidc.clientId` |
-| `Audience` | The value that `aud` must have in each access token. Without it, the CLI client refuses single sign-on. | `KYBERWARE_OIDC_AUDIENCE` | `control.config.oidc.audience` |
+| `Audience` | The value that `aud` must have in each access token. We recommend the address that your users give with `--server`. Without a value, the CLI client refuses single sign-on. | `KYBERWARE_OIDC_AUDIENCE` | `control.config.oidc.audience` |
 | `RequireHttpsMetadata` | By default `true`. Use `false` only in a local test. | — | `control.config.oidc.requireHttpsMetadata` |
 | `Scopes` | By default `openid`, `profile`, and `email`. | — | — |
 | `TenantClaim` | The name of the claim for the workspace, by default `kyberware_tenant`. | — | — |
@@ -1047,16 +1082,23 @@ kyberware domains edit go.example.com --consent-mode aggregate_only
 kyberware domains history go.example.com
 ```
 
-- **DNS TXT record:** the server needs it only with `KYBERWARE_REQUIRE_DOMAIN_OWNERSHIP_VERIFICATION=true` (Helm:
-  `control.config.requireDomainOwnershipVerification`). `--wait` looks for it every 30 seconds, for 10 minutes or for
-  the time in `--timeout`.
+- **DNS TXT record:** a new domain needs it as soon as the server has more than one workspace. Until the server finds
+  the record, the domain is off. A domain that is on stays on, and `kyberware domains list` shows
+  `active, ownership not verified`. `--wait` looks for the record every 30 seconds, for 10 minutes or for the time in
+  `--timeout`.
+- **Setting of the server:** `KYBERWARE_REQUIRE_DOMAIN_OWNERSHIP_VERIFICATION` (Helm:
+  `control.config.requireDomainOwnershipVerification`) changes this rule. With `true`, each new domain needs the record.
+  With `false`, no domain needs it. With an empty value, no domain needs it either if `KYBERWARE_SINGLE_TENANT` is `true`
+  and `KYBERWARE_INSTANCE_TENANT_ID` is empty.
+- **Check `DNS`:** it fails when the host does not resolve, or when one of its addresses is not public. The output does
+  not say which of the two it is. The log of the control plane has the reason: look for `is not a permitted destination`.
 - **Association files:** `/.well-known/apple-app-site-association` for iOS, and `/.well-known/assetlinks.json` for
   Android.
 - **Consent mode:** a domain can only have a stricter consent mode than its workspace. `inherit` removes it from the
   domain.
 
-**If a different workspace has the host,** `kyberware domains add <host>` ends with exit code 5. On a server that needs
-the DNS TXT record, you can prove that the host is yours:
+**If a different workspace has the host,** `kyberware domains add <host>` ends with exit code 5. You can prove that the
+host is yours, with each value of the setting:
 
 1. Run `kyberware domains add <host>` with a key of your own workspace. The output shows a TXT record. With `--json`,
    this record is in the hint on standard error.
@@ -1064,21 +1106,24 @@ the DNS TXT record, you can prove that the host is yours:
 3. Run `kyberware domains add <host>` again.
    - If the output shows the TXT record again, the server did not find it. Try again after one hour. A DNS server can
      remember that the record did not exist.
-   - If the output does not show the TXT record anymore, the server found it, but the other domain keeps the host. This
-     domain is on, or its workspace proved the ownership. Ask the instance operator.
+   - If the output does not show the TXT record anymore, the server found it, but the other domain keeps the host. Its
+     workspace proved the ownership, or visitors used the domain and it has a short link in quarantine. Ask the instance
+     operator.
 4. **Verification:** Run `kyberware domains verify <host>`. Each check must pass.
 
-> **CAUTION — Loss of a Host:** On a server that needs the DNS TXT record, a domain can lose its host to a different
-> workspace. This is possible only while the domain is off and nobody verified its ownership. To prevent it, run
-> `kyberware domains verify <domain>`.
+> **CAUTION — Loss of a Host:** A domain can lose its host to a different workspace, also while the domain is on. This is
+> possible only while nobody verified its ownership. To prevent it, publish the TXT record that
+> `kyberware domains get <domain>` shows, and run `kyberware domains verify <domain>`. If the setting of the server is
+> `false`, only the answer to `POST /api/v1/domains/{id}/verify-ownership` has this record.
 
 - **With its own TXT record,** a workspace can take such a host at any time. The only exception is a domain that
   visitors used, and that has a short link in quarantine.
 - **Without a TXT record,** a workspace can take the host 24 hours after its registration (the default of the server).
-  The domain must have no short links, no apps, and no counted click.
+  This is possible only on a server that needs the record. The domain must be off, and it must have no short links, no
+  apps, and no counted click.
 - **Counted clicks:** the server counts a click up to about 75 minutes later, and only if its short link still exists.
   With the experimental ClickHouse provider, it counts no click for this rule.
-- **After the loss,** the host of the domain ends with `.invalid`. You cannot verify it, and its short links do not
+- **After the loss,** the domain is off, and its host ends with `.invalid`. You cannot verify it, and its short links do not
   open. Create them again on a different domain, delete them here, and remove the domain.
 
 ### `apps` and `apps sdk-keys`
@@ -1136,8 +1181,10 @@ kyberware webhooks deliveries replay-dead --limit 100
   when you create, import, change, or archive a short link. The deletion of a short link sends no event.
 - **Status of a delivery:** `waiting`, `retrying`, `given-up`, or `delivered`. The value `failed` selects `retrying` and
   `given-up`.
-- **Signature:** `webhooks add` also names the key that signs `v2` now. The server replaces this key regularly. Thus
-  your endpoint must find the key by the `kid` of each delivery
+- **Signature:** `v2` signs the time, the ID of the webhook, and the body. `webhooks add` shows this ID and names the key
+  that signs now. Store the ID, because your endpoint must not take it from a request. For a webhook that you already have,
+  `kyberware webhooks list --json` shows the complete ID, and the table shows only its last 8 characters. The server replaces the
+  key regularly. Thus your endpoint must find the key by the `kid` of each delivery
   ([Webhook Signing Keys](../README.md#webhook-signing-keys)).
 
 ### `stats`
@@ -1179,7 +1226,12 @@ kyberware stats export --format parquet -o clicks.parquet
   other numbers, the browser decides for the clicks, and the app decides for the installs and conversions. The channels
   of `stats summary` are a breakdown too.
 - **Conversion values:** `stats breakdown` shows one amount for each currency. The values belong to the click of an
-  attributed install, so they need the consent mode `full`.
+  attributed install, so they need the consent mode `full`. The server gives at most 200 amounts for one row. A warning
+  tells you when amounts are missing. JSON, YAML, and CSV then have `values_truncated` with the value `true` for this row.
+- **Exports at the same time:** the server makes one export of a workspace at a time. If another one runs, `stats export`
+  waits up to 30 seconds and tries again two times.
+- **The download broke off:** the server ends a statistics export after 15 minutes. It also ends one over a connection that
+  is slower than 64 KiB per second. Use a faster connection or a smaller `--limit`, and run the command again.
 
 ### `watch`
 
@@ -1272,7 +1324,7 @@ kyberware workspaces edit acme --suspend
 ```
 
 - **New workspace:** it has no API key, and you cannot create one from a different workspace. Its people use single
-  sign-on.
+  sign-on. From the second workspace on, each new domain needs a [DNS TXT record](#domains).
 - **Workspace of the instance operator:** nobody can suspend or delete it.
 - **Consent mode:** [Consent Modes](../README.md#consent-modes) says what the server stores in each one. Deferred deep
   links need `full`. With `off`, `stats` counts no installs and no conversions.
@@ -1344,6 +1396,10 @@ kyberware export -o kyberware-export.zip
 - **Audit log in the file:** for a quarantine, its end, and a decision about an abuse report, it does not identify the key
   or the person of the instance operator.
 - **`-o`** names a file or a directory. In a directory, the file gets the name that the server gives.
+- **Exports at the same time:** the server makes one file of a workspace at a time. If another one runs, the command waits
+  up to 30 seconds and tries again two times.
+- **The download broke off:** the server ends an export after 30 minutes. It also ends one over a connection that is slower
+  than 64 KiB per second. Use a faster connection, and run the command again.
 - **Protection:** the file has installation IDs. Keep it in safe storage, and delete it when you do not need it anymore.
 
 ### `completion`
@@ -1407,13 +1463,13 @@ if (!$?) { throw "kyberware failed with exit code $LASTEXITCODE" }
 
 | Code | Meaning |
 |---|---|
-| 0 | The command did its work. Also: you declined a question, or `status` made its report. |
+| 0 | The command did its work. Also: you declined a question (not in `login`), or `status` made its report. |
 | 1 | The server, the network, or the credential store failed. Also: the rate limit, an interrupted download, or a pipe that closes during `watch` or `-o -`. Also: a standard output that the command cannot write, for example on a full disk. A change that the command made before stays. Also: a server that is too old, that does not have the operation, or that gives an answer that the CLI client cannot read. |
-| 2 | The command line is not correct. Also: a question without a terminal and without `--yes`, or a file that exists without `--force`. Also: a binary file for a terminal, or a server that does not belong to the profile. |
+| 2 | The command line is not correct. Also: a question without a terminal and without `--yes`, or a file that exists without `--force`. Also: a binary file for a terminal, or a server that does not belong to the profile. Also: a sign-in that needs `--audience`, because there is no terminal for the answer. |
 | 3 | The object does not exist. |
-| 4 | You are not signed in, or your credential does not permit the action. |
+| 4 | You are not signed in, or your credential does not permit the action. Also: the identity provider gave a token without the audience of the server. |
 | 5 | The data is not valid, there is a conflict, or a check failed (for example in `domains verify`). Also: a CLI client that is too old for the server. |
-| 130 | You stopped the command with Ctrl+C. Also: the editor of `links rules edit` ended with an error. |
+| 130 | You stopped the command with Ctrl+C. Also: you declined the question about the audience in `login`. Also: the editor of `links rules edit` ended with an error. |
 
 ## Shell Completion
 

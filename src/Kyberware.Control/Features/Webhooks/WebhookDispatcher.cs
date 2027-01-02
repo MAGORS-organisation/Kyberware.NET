@@ -54,8 +54,8 @@ public sealed record WebhookAttempt(
 /// <para>
 /// The bytes are the contract. The payload is rendered once, when the event is recorded, stored as
 /// text, and posted here without re-serialization; the signature is computed over exactly those
-/// bytes plus the timestamp. A retry therefore sends the same body as the first attempt, and a body
-/// altered anywhere in between fails verification. The signature of a retry is a new one: it carries
+/// bytes plus the timestamp and, for <c>v2</c>, the webhook. A retry therefore sends the same body as the first
+/// attempt, and a body altered anywhere in between fails verification. The signature of a retry is a new one: it carries
 /// the time of the retry, and another <c>kid</c> when the signing key was replaced in between.
 /// </para>
 /// <para>
@@ -121,6 +121,7 @@ public sealed class WebhookDispatcher
     /// <summary>
     /// Signs and posts one payload.
     /// </summary>
+    /// <param name="webhookId">The subscription, which <c>v2</c> names as the recipient.</param>
     /// <param name="url">Destination URL of the subscription.</param>
     /// <param name="secretEncrypted">The subscription's secret, as stored.</param>
     /// <param name="eventType">Event type, used for the instruments and for the header.</param>
@@ -130,6 +131,7 @@ public sealed class WebhookDispatcher
     /// <returns>What happened.</returns>
     /// <exception cref="ArgumentException">A required argument is empty.</exception>
     public async Task<WebhookAttempt> SendAsync(
+        Guid webhookId,
         string url,
         byte[]? secretEncrypted,
         string eventType,
@@ -174,7 +176,7 @@ public sealed class WebhookDispatcher
 
         try
         {
-            return await PostAsync(url, secret, eventType, payloadJson, started, cancellationToken);
+            return await PostAsync(webhookId, url, secret, eventType, payloadJson, started, cancellationToken);
         }
         finally
         {
@@ -184,6 +186,7 @@ public sealed class WebhookDispatcher
 
     /// <summary>Builds, signs and sends the request.</summary>
     private async Task<WebhookAttempt> PostAsync(
+        Guid webhookId,
         string url,
         byte[] secret,
         string eventType,
@@ -213,7 +216,7 @@ public sealed class WebhookDispatcher
         request.Content = content;
         request.Headers.TryAddWithoutValidation(
             WebhookSignature.SignatureHeader,
-            WebhookSignature.Create(body, secret, signer, now));
+            WebhookSignature.Create(webhookId, body, secret, signer, now));
         request.Headers.TryAddWithoutValidation(WebhookSignature.AlgorithmHeader, WebhookSignature.AlgorithmsOf(signer));
         request.Headers.TryAddWithoutValidation(WebhookSignature.EventHeader, eventType);
 
@@ -245,18 +248,13 @@ public sealed class WebhookDispatcher
                 elapsed,
                 IsRetryable(response.StatusCode));
         }
-        catch (DisallowedEndpointException exception)
-        {
-            // Permanent SSRF policy refusal from the connect callback: do not retry.
-            return Unsendable(eventType, started, Clip(exception.Message));
-        }
         catch (HttpRequestException exception)
         {
             TimeSpan elapsed = Stopwatch.GetElapsedTime(started);
             _metrics.Attempt(eventType, WebhookAttempt.Failed, elapsed);
 
-            // The message can name the destination policy that refused the address, which is
-            // information the operator needs and the customer's endpoint never sees.
+            // The guard gives one message for a host that does not resolve and for a host without a public address, and
+            // both get a later attempt: a short failure of DNS must not end a delivery. The log has the reason.
             return new WebhookAttempt(
                 WebhookAttempt.Failed,
                 null,

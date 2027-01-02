@@ -1707,19 +1707,21 @@ public sealed class LoginCommandTests
     [Theory]
     [InlineData(
         "other-api",
-        "✗ The server did not accept the token from the identity provider: the token is for other-api, but the server expects kyberware-api.",
-        "  Ask the identity provider's administrator to issue tokens for kyberware-api to client kyberware-cli, or the server operator to set"
-            + " the audience the identity provider uses.")]
+        "✗ The identity provider issued a token for other-api, but the server expects https://go.example.test. The CLI client did not"
+            + " use this token.",
+        "  Ask the identity provider's administrator to issue tokens for https://go.example.test to client kyberware-cli, or the server"
+            + " operator to set the audience the identity provider uses.")]
     [InlineData(
         null,
-        "✗ The server did not accept the token from the identity provider: the token is for no audience, but the server expects kyberware-api.",
-        "  Ask the identity provider's administrator to issue tokens for kyberware-api to client kyberware-cli, or the server operator to set"
-            + " the audience the identity provider uses.")]
+        "✗ The identity provider issued a token for no audience, but the server expects https://go.example.test. The CLI client did not"
+            + " use this token.",
+        "  Ask the identity provider's administrator to issue tokens for https://go.example.test to client kyberware-cli, or the server"
+            + " operator to set the audience the identity provider uses.")]
     [InlineData(
         OidcFixtures.Audience,
         "✗ The server did not accept the token from the identity provider.",
         "  Ask the server operator to check its single sign-on settings (identity provider https://login.example.com/realms/kyberware,"
-            + " audience kyberware-api); the server's log says why it refused the token.")]
+            + " audience https://go.example.test); the server's log says why it refused the token.")]
     public async Task A_token_the_server_refuses_is_explained_by_its_audience_and_nothing_is_stored(string? audience, string message, string hint)
     {
         using CliHarness cli = new() { Interactive = true };
@@ -1966,6 +1968,7 @@ public sealed class LoginCommandTests
     {
         using CliHarness cli = new() { Interactive = true };
         _ = SetUpSingleSignOn(cli);
+        cli.Prompt.Confirmations.Enqueue(true);
 
         int exit = await cli.RunAsync("login", "--server", "http://go.example.test", "--sso");
 
@@ -2032,6 +2035,7 @@ public sealed class LoginCommandTests
         using CliHarness cli = new() { Interactive = true };
         await cli.SeedProfileAsync(ProfileNames.Default);
         _ = SetUpSingleSignOn(cli);
+        cli.Prompt.Confirmations.Enqueue(true);
 
         int exit = await cli.RunAsync("login", "--server", "https://staging.example.test", "--sso", "--profile", "staging");
 
@@ -2216,7 +2220,7 @@ public sealed class LoginCommandTests
     /// Answers the server's settings, the discovery document, the token endpoint and the workspace, and lets the fake
     /// browser bring the sign-in back to the loopback listener.
     /// </summary>
-    private static LoopbackCallback SetUpSingleSignOn(
+    internal static LoopbackCallback SetUpSingleSignOn(
         CliHarness cli,
         JsonObject? discovery = null,
         Func<LoopbackCallback, HttpResponseMessage>? token = null,

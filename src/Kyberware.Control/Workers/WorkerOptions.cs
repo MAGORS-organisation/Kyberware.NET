@@ -163,7 +163,11 @@ public sealed class UrlReputationWorkerOptions : ScheduledWorkerOptions
     [Range(1, 1_000_000)]
     public int MaxLinksPerRun { get; set; } = 2_000;
 
-    /// <summary>How many links are checked concurrently.</summary>
+    /// <summary>How many applications with a store URL are re-checked in one pass, in addition to the links.</summary>
+    [Range(1, 1_000_000)]
+    public int MaxAppsPerRun { get; set; } = 500;
+
+    /// <summary>How many links or applications are checked concurrently.</summary>
     [Range(1, 64)]
     public int Concurrency { get; set; } = 4;
 }

@@ -47,9 +47,11 @@ public static class DomainEndpointExtensions
             .WithDescription(
                 "Each subdomain is a domain of its own, and it inherits nothing. `consent_mode_override` can only be "
                 + "stricter than the consent mode of the tenant. If the installation asks for a proof of ownership, the new "
-                + "domain is not active until `POST /api/v1/domains/{id}/verify-ownership` is successful. If a different "
-                + "tenant has the host, the answer is `409` with the type `domain-taken`. When a DNS TXT record can prove "
-                + "that the host is yours, this answer names the record in `ownership_txt_host` and `ownership_txt_value`.")
+                + "domain is not active until `POST /api/v1/domains/{id}/verify-ownership` is successful. By default, an "
+                + "installation asks for it as soon as it has more than one tenant. If a different tenant has the host, the "
+                + "answer is `409` with the type `domain-taken`. When a DNS TXT record can prove that the host is yours, this "
+                + "answer names the record in `ownership_txt_host` and `ownership_txt_value`. Publish the record, and send "
+                + "the request again: you get the host if nobody verified the ownership of the other domain.")
             .Produces<DomainResponse>(StatusCodes.Status201Created)
             .ProducesProblem(StatusCodes.Status404NotFound)
             .ProducesProblem(StatusCodes.Status409Conflict);

@@ -1,4 +1,3 @@
-using Kyberware.Domain.Primitives;
 using Kyberware.Domain.WellKnown;
 
 namespace Kyberware.Persistence.Repositories;
@@ -185,33 +184,23 @@ public sealed class AppRepository
             .ExecuteDeleteAsync(cancellationToken) > 0;
     }
 
-    /// <summary>Lists the applications a host advertises, for one platform.</summary>
-    /// <param name="host">The host, normalized before the lookup.</param>
+    /// <summary>Lists the applications that a domain of the tenant in scope advertises, for one platform.</summary>
+    /// <param name="domainId">The domain.</param>
     /// <param name="platform">Stored platform value, <c>ios</c> or <c>android</c>.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
-    /// <returns>The applications paired with that host.</returns>
-    public async Task<IReadOnlyList<App>> ListForHostAsync(
-        string host,
+    /// <returns>The applications paired with that domain.</returns>
+    public async Task<IReadOnlyList<App>> ListForDomainAsync(
+        Guid domainId,
         string platform,
         CancellationToken cancellationToken)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(platform);
 
-        if (!HostNormalizer.TryNormalize(host, out string normalized))
-        {
-            return [];
-        }
-
-        // Association files are served for a host, and a host belongs to exactly one tenant, so the
-        // lookup itself is what establishes which tenant is involved.
-        using CrossTenantScope scope = _db.BeginCrossTenantScope(
-            "association files are built per host, before a tenant is in scope");
-
         IQueryable<App> query =
-            from app in _db.Apps.AsNoTracking().AcrossTenants()
+            from app in _db.Apps.AsNoTracking()
             join pairing in _db.AppDomains.AsNoTracking() on app.Id equals pairing.AppId
-            join domain in _db.Domains.AsNoTracking().AcrossTenants() on pairing.DomainId equals domain.Id
-            where app.Platform == platform && domain.Host == normalized
+            join domain in _db.Domains.AsNoTracking() on pairing.DomainId equals domain.Id
+            where app.Platform == platform && domain.Id == domainId
             orderby app.BundleId
             select app;
 
@@ -219,21 +208,21 @@ public sealed class AppRepository
     }
 
     /// <summary>
-    /// Builds the Apple App Site Association entries for a host.
+    /// Builds the Apple App Site Association entries for a domain of the tenant in scope.
     /// </summary>
-    /// <param name="host">The host.</param>
+    /// <param name="domainId">The domain.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
-    /// <returns>The entries, empty when the host advertises no iOS application.</returns>
+    /// <returns>The entries, empty when the domain advertises no iOS application.</returns>
     /// <remarks>
     /// An application with no team identifier is skipped rather than rendered with a placeholder:
     /// an association file listing a malformed application identifier is worse than one that omits
     /// it, because iOS rejects the whole file rather than the bad entry.
     /// </remarks>
     public async Task<IReadOnlyList<AasaAppEntry>> GetAasaEntriesAsync(
-        string host,
+        Guid domainId,
         CancellationToken cancellationToken)
     {
-        IReadOnlyList<App> apps = await ListForHostAsync(host, IosPlatform, cancellationToken);
+        IReadOnlyList<App> apps = await ListForDomainAsync(domainId, IosPlatform, cancellationToken);
         List<AasaAppEntry> entries = new(apps.Count);
 
         foreach (App app in apps)
@@ -257,11 +246,11 @@ public sealed class AppRepository
     }
 
     /// <summary>
-    /// Builds the Digital Asset Links entries for a host.
+    /// Builds the Digital Asset Links entries for a domain of the tenant in scope.
     /// </summary>
-    /// <param name="host">The host.</param>
+    /// <param name="domainId">The domain.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
-    /// <returns>The entries, empty when the host advertises no Android application.</returns>
+    /// <returns>The entries, empty when the domain advertises no Android application.</returns>
     /// <remarks>
     /// Both fingerprint lists are published. The Play App Signing fingerprint is the one that
     /// matters for an application distributed through the Play Store, but a build installed from a
@@ -269,10 +258,10 @@ public sealed class AppRepository
     /// of the two.
     /// </remarks>
     public async Task<IReadOnlyList<AndroidAppEntry>> GetAssetLinkEntriesAsync(
-        string host,
+        Guid domainId,
         CancellationToken cancellationToken)
     {
-        IReadOnlyList<App> apps = await ListForHostAsync(host, AndroidPlatform, cancellationToken);
+        IReadOnlyList<App> apps = await ListForDomainAsync(domainId, AndroidPlatform, cancellationToken);
         List<AndroidAppEntry> entries = new(apps.Count);
 
         foreach (App app in apps)

@@ -81,6 +81,15 @@ public sealed class TargetUrlPolicyTests
         { "::ffff:10.0.0.1", "IPv4-mapped IPv6 private address" },
         { "::169.254.169.254", "deprecated IPv4-compatible form of the metadata endpoint" },
         { "64:ff9b::a9fe:a9fe", "NAT64 well known prefix embedding the metadata endpoint" },
+        { "64:ff9b:1::a9fe:a9fe", "NAT64 prefix for local use (RFC 8215), with the metadata endpoint in the last four bytes" },
+        { "64:ff9b:1:a9fe:a9:fe00::", "NAT64 prefix for local use (RFC 8215), with the metadata endpoint after the prefix" },
+        { "64:ff9b:1:ffff:ffff:ffff:808:808", "NAT64 prefix for local use (RFC 8215), the top of the range" },
+        { "100::1", "discard only (RFC 6666)" },
+        { "100:0:0:1::1", "the dummy prefix (RFC 9780)" },
+        { "2001:2::1", "IPv6 benchmarking (RFC 5180)" },
+        { "3fff::1", "IPv6 documentation, the second range (RFC 9637)" },
+        { "3fff:fff:ffff::1", "IPv6 documentation, the top of the second range (RFC 9637)" },
+        { "5f00::1", "segment routing identifiers (RFC 9602)" },
         { "2002:a9fe:a9fe::", "6to4 embedding the metadata endpoint" },
         { "2001:0:4136:e378:8000:63bf:3fff:fdd2", "Teredo" },
     };
@@ -97,6 +106,8 @@ public sealed class TargetUrlPolicyTests
         "192.169.1.1",
         "100.63.255.255",
         "100.128.0.1",
+        "2001:4860:4860::8888",
+        "3fff:1000::1",
         "2606:4700:4700::1111",
         "2a00:1450:4001:800::200e",
     ];
@@ -143,6 +154,27 @@ public sealed class TargetUrlPolicyTests
         // useless, so the boundaries just outside each private range are asserted too — 172.15 and
         // 172.32 either side of RFC 1918, 100.63 and 100.128 either side of the CGNAT block.
         Assert.False(TargetUrlPolicy.IsForbiddenAddress(IPAddress.Parse(address)));
+    }
+
+    /// <summary>
+    /// The special-purpose registry of IANA also has ranges that are globally reachable. Most of them are inside
+    /// 2001::/23, next to ranges that are not.
+    /// </summary>
+    [Theory]
+    [InlineData("64:ff9b::808:808", "NAT64, the well-known prefix with a public IPv4 address (RFC 6052)")]
+    [InlineData("2001:1::1", "the anycast address of the Port Control Protocol (RFC 7723)")]
+    [InlineData("2001:1::2", "the anycast address of TURN (RFC 8155)")]
+    [InlineData("2001:1::3", "the anycast address of the DNS-SD Service Registration Protocol (RFC 9665)")]
+    [InlineData("2001:3::1", "AMT (RFC 7450)")]
+    [InlineData("2001:4:112::1", "AS112 (RFC 7535)")]
+    [InlineData("2001:20::1", "ORCHIDv2 (RFC 7343)")]
+    [InlineData("2001:30::1", "identifiers of drones (RFC 9374)")]
+    [InlineData("2620:4f:8000::1", "AS112 with a direct delegation (RFC 7534)")]
+    public void IsForbiddenAddress_ASpecialRangeThatIsGloballyReachable_IsAllowed(string address, string what)
+    {
+        Assert.False(
+            TargetUrlPolicy.IsForbiddenAddress(IPAddress.Parse(address)),
+            address + " must stay open: it is " + what + ".");
     }
 
     [Theory]

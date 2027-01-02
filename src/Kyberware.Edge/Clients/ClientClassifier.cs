@@ -1,5 +1,7 @@
 using System.Collections.Concurrent;
 using System.Net;
+using System.Runtime.InteropServices;
+using System.Security.Cryptography;
 using System.Text.RegularExpressions;
 
 using Kyberware.Edge.Configuration;
@@ -23,9 +25,10 @@ namespace Kyberware.Edge.Clients;
 /// requests.
 /// </para>
 /// <para>
-/// The memo is keyed by a 64-bit FNV-1a hash of the string rather than by the string itself. That
-/// bounds the memory a cached entry costs regardless of how long a client makes its user agent, and
-/// the cache is capacity-bounded on top of that because the key space is attacker controlled — a
+/// The memo is keyed by the SHA-256 of the string rather than by the string itself. That bounds the
+/// memory of a cached entry regardless of how long a client makes its user agent, and nobody can make
+/// a second string that finds the answer of the first one. Each text of an entry has a limited length
+/// too. The cache is capacity-bounded on top of that because the key space is attacker controlled — a
 /// client that sends a fresh user agent per request must not be able to grow a dictionary without
 /// limit.
 /// </para>
@@ -37,9 +40,6 @@ namespace Kyberware.Edge.Clients;
 /// </remarks>
 public sealed class ClientClassifier : IClientClassifier
 {
-    private const ulong FnvOffsetBasis = 14695981039346656037UL;
-    private const ulong FnvPrime = 1099511628211UL;
-
     /// <summary>How long one regular expression may run before the parser gives up on it.</summary>
     /// <remarks>
     /// The guard against a pathological string: a regular expression cascade over attacker-controlled
@@ -89,7 +89,7 @@ public sealed class ClientClassifier : IClientClassifier
     private readonly IGeoIpResolver _geoIp;
     private readonly Func<string, UserAgentFacts> _parse;
     private readonly int _capacity;
-    private readonly ConcurrentDictionary<ulong, UserAgentFacts> _memo = new();
+    private readonly ConcurrentDictionary<UserAgentKey, UserAgentFacts> _memo = new();
 
     /// <summary>
     /// Creates the classifier.
@@ -203,7 +203,7 @@ public sealed class ClientClassifier : IClientClassifier
             return UserAgentFacts.Unknown;
         }
 
-        ulong key = Hash(userAgent);
+        UserAgentKey key = UserAgentKey.Of(userAgent);
 
         if (_memo.TryGetValue(key, out UserAgentFacts? cached))
         {
@@ -451,24 +451,28 @@ public sealed class ClientClassifier : IClientClassifier
         string.IsNullOrWhiteSpace(value) || string.Equals(value, "Other", StringComparison.Ordinal) ? null : value;
 
     /// <summary>
-    /// FNV-1a over the UTF-16 code units of the user agent.
+    /// The SHA-256 of the UTF-16 code units of one user agent, held in the value itself.
     /// </summary>
     /// <remarks>
-    /// Not a cryptographic hash and not meant to be: the value never leaves the process and a
-    /// collision costs one misclassified user agent, not a security property. It is used instead of
-    /// the string itself so that a cached entry has a fixed size no matter how long the header was.
+    /// The digest decides which answer a visitor gets, and visitors choose the strings. So it must be one
+    /// for which nobody can find two strings with the same value. Every visit makes a key, so making one
+    /// allocates nothing.
     /// </remarks>
-    private static ulong Hash(string value)
+    private readonly record struct UserAgentKey(ulong First, ulong Second, ulong Third, ulong Fourth)
     {
-        ulong hash = FnvOffsetBasis;
-
-        foreach (char c in value)
+        internal static UserAgentKey Of(string userAgent)
         {
-            hash = (hash ^ (byte)c) * FnvPrime;
-            hash = (hash ^ (byte)(c >> 8)) * FnvPrime;
+            Span<byte> digest = stackalloc byte[SHA256.HashSizeInBytes];
+            _ = SHA256.HashData(MemoryMarshal.AsBytes(userAgent.AsSpan()), digest);
+
+            return MemoryMarshal.Read<UserAgentKey>(digest);
         }
 
-        return hash;
+        /// <summary>
+        /// <see cref="HashCode"/> has a random start value in each process, so nobody can choose strings
+        /// that all end in one bucket of the dictionary.
+        /// </summary>
+        public override int GetHashCode() => HashCode.Combine(First, Second);
     }
 
     /// <summary>

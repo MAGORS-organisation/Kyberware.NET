@@ -54,9 +54,9 @@ public readonly record struct EventBatchOutcome(int Accepted, int Rejected, bool
 /// </para>
 /// <para>
 /// <c>/v1/resolve</c> can tell the client the match that a <c>link_open</c> made, so an open is also a question whether a
-/// slug exists. For a caller network that has limits, each slug that does not exist is charged to the same budget as on
-/// <c>/v1/resolve-link</c>. When it is spent, an open makes no match until the minute is over. The batch is not refused: an
-/// SDK would send it again and again, and the later events would wait behind it.
+/// slug exists. Each unknown slug is charged to the same budget of the caller network as on <c>/v1/resolve-link</c>. When it
+/// is spent, an open makes no match until the minute is over. The batch is not refused: an SDK would send it again and again,
+/// and the later events would wait behind it.
 /// </para>
 /// <para>
 /// The event of such an open keeps its link, because no answer to an SDK tells it. But the reports count a direct open only by
@@ -110,7 +110,7 @@ public sealed partial class RecordEvents
     /// </summary>
     /// <param name="store">Storage seam for installations, attributions and links.</param>
     /// <param name="writer">Batch writer of the SDK event stream.</param>
-    /// <param name="limiters">Has the budget for slugs that do not exist.</param>
+    /// <param name="limiters">Has the budget for unknown slugs.</param>
     /// <param name="metrics">Instruments.</param>
     /// <param name="timeProvider">Clock.</param>
     /// <param name="options">Attribution options.</param>
@@ -147,15 +147,14 @@ public sealed partial class RecordEvents
     /// </summary>
     /// <param name="batch">The validated request body.</param>
     /// <param name="caller">The authenticated tenant and application.</param>
-    /// <param name="limitedNetwork">Tenant and truncated network prefix of the caller, or <see langword="null"/> for an
-    /// address that has no network limits (<see cref="AttributionRateLimiters.LimitsNetworkOf"/>).</param>
+    /// <param name="networkKey">The caller network (<see cref="AttributionRateLimiters.KeyOf"/>).</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>How many events were taken and how many were refused.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="batch"/> is <see langword="null"/>.</exception>
     public async Task<EventBatchOutcome> ExecuteAsync(
         EventBatchDto batch,
         SdkCaller caller,
-        string? limitedNetwork,
+        string networkKey,
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(batch);
@@ -231,7 +230,7 @@ public sealed partial class RecordEvents
                 // URL that is not ours. A domain that is switched off has no servable link.
                 if (domain is { IsActive: true }
                     && LinkUrlParser.TryParse(candidate.Url, out ReportedLink reported)
-                    && await LinkAsync(reported) is ({ IsServable: true } link, var mayTell))
+                    && await LinkAsync(reported) is ({ } link, var mayTell))
                 {
                     linkId = link.Id;
                     eventLink = reported;
@@ -334,10 +333,9 @@ public sealed partial class RecordEvents
 
                 // After the look-up, because batches that arrive together would all pass a question before it.
                 guessingIsBlocked = guessingIsBlocked
-                    || (limitedNetwork is not null
-                        && !await _limiters.MayTellAsync(limitedNetwork, reported, exists: link is not null, cancellationToken));
+                    || !await _limiters.MayTellAsync(networkKey, reported, link, caller.TenantId, cancellationToken);
 
-                found = (link is not null && link.TenantId == caller.TenantId ? link : null, !guessingIsBlocked);
+                found = (link?.IsKnownTo(caller.TenantId) == true ? link : null, !guessingIsBlocked);
                 links[reported] = found;
             }
 

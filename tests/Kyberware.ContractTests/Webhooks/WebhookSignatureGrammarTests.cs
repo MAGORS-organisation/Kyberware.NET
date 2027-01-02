@@ -43,6 +43,8 @@ public sealed class WebhookSignatureGrammarTests
 
     private static readonly DateTimeOffset Moment = new(2026, 9, 3, 10, 0, 0, TimeSpan.Zero);
 
+    private static readonly Guid WebhookId = Guid.Parse("0199af3c-5b1e-7c44-9d2a-1f0e6b7a8c9d");
+
     private static readonly byte[] Secret = Encoding.UTF8.GetBytes("a-webhook-subscription-secret-0001");
 
     private static readonly byte[] Body =
@@ -51,7 +53,7 @@ public sealed class WebhookSignatureGrammarTests
     [Fact]
     public void SignatureHeader_MatchesThePublishedGrammar()
     {
-        Dictionary<string, string> members = Read(WebhookSignature.Create(Body, Secret, signer: null, Moment));
+        Dictionary<string, string> members = Read(WebhookSignature.Create(WebhookId, Body, Secret, signer: null, Moment));
 
         // The v1 slot is mandatory: it is the one every receiver starts with.
         Assert.Equal(["t", "v1"], members.Keys);
@@ -63,7 +65,7 @@ public sealed class WebhookSignatureGrammarTests
     {
         // t is Unix seconds, as in t=1756900000. A receiver comparing a millisecond value against its own
         // clock would reject every delivery as stale by fifty thousand years.
-        string header = WebhookSignature.Create(Body, Secret, signer: null, Moment);
+        string header = WebhookSignature.Create(WebhookId, Body, Secret, signer: null, Moment);
 
         long stamp = long.Parse(Read(header)["t"], CultureInfo.InvariantCulture);
 
@@ -73,10 +75,10 @@ public sealed class WebhookSignatureGrammarTests
     [Fact]
     public void SignatureHeader_V1IsBase64HmacSha256OverTimestampDotBody()
     {
-        // The signing input is published as t + "." + body. Recomputing it here, from the
+        // The signing input of v1 is published as t + "." + body. Recomputing it here, from the
         // published definition rather than from the implementation, is what makes this a contract test: a
         // receiver written against the documentation must arrive at the same bytes.
-        string header = WebhookSignature.Create(Body, Secret, signer: null, Moment);
+        string header = WebhookSignature.Create(WebhookId, Body, Secret, signer: null, Moment);
 
         byte[] signingInput =
         [
@@ -88,6 +90,22 @@ public sealed class WebhookSignatureGrammarTests
         string expected = Convert.ToBase64String(HMACSHA256.HashData(Secret, signingInput));
 
         Assert.Equal(expected, Read(header)["v1"]);
+    }
+
+    [Fact]
+    public void SignatureHeader_V2SignsTimestampDotWebhookDotBody()
+    {
+        SigningKeyMaterial material = SigningKeyFactory.Generate(
+            SignatureAlgorithms.Ed25519, SigningKeyPurposes.Webhook, Moment.AddDays(-1), Moment.AddDays(1));
+
+        string header = WebhookSignature.Create(
+            WebhookId, Body, Secret, SigningKeyFactory.CreateSigner(material), Moment);
+
+        // From the published definition too: 2026-09-03T10:00:00Z, and the id as the API writes it.
+        byte[] signingInput = [.. "1788429600.0199af3c-5b1e-7c44-9d2a-1f0e6b7a8c9d."u8, .. Body];
+
+        Assert.True(SigningKeyFactory.CreateVerificationKey(material)
+            .Verify(signingInput, Convert.FromBase64String(Read(header)["v2"])));
     }
 
     [Fact]
@@ -103,7 +121,7 @@ public sealed class WebhookSignatureGrammarTests
 
         // What a receiver of a default installation sees. It must not change when a key is replaced.
         Assert.Equal("HS256+Ed25519", WebhookSignature.AlgorithmsOf(signer));
-        Assert.Equal(["t", "v1", "v2", "kid"], Read(WebhookSignature.Create(Body, Secret, signer, Moment)).Keys);
+        Assert.Equal(["t", "v1", "v2", "kid"], Read(WebhookSignature.Create(WebhookId, Body, Secret, signer, Moment)).Keys);
     }
 
     [Fact]
@@ -119,7 +137,7 @@ public sealed class WebhookSignatureGrammarTests
     {
         // The size of an ML-DSA-65 signature: a receiver must also be able to read such a long header.
         string further = ", v3=" + Convert.ToBase64String(new byte[3309]) + ", kid3=whk-further";
-        string header = WebhookSignature.Create(Body, Secret, signer: null, Moment) + further;
+        string header = WebhookSignature.Create(WebhookId, Body, Secret, signer: null, Moment) + further;
 
         Assert.Equal(["t", "v1", "v3", "kid3"], Read(header).Keys);
         Assert.True(WebhookSignature.VerifySymmetric(header, Body, Secret, Moment, TimeSpan.FromMinutes(5)));

@@ -25,14 +25,10 @@ namespace Kyberware.UnitTests.Edge;
 public sealed class EdgeRequestLimiterTests : IDisposable
 {
     private static readonly DateTimeOffset Now = new(2026, 9, 1, 12, 0, 0, TimeSpan.Zero);
+    private static readonly NotFoundSource Visitor = new("203.0.113.0/24", "203.0.113.42", "go.example.com", NotFoundKind.Opened);
     private readonly EdgeMetrics _metrics = new(meterFactory: null, new DomainVerificationFailureRegistry());
-    private readonly List<NotFoundEnumerationGuard> _guards = [];
 
-    public void Dispose()
-    {
-        _guards.ForEach(static guard => guard.Dispose());
-        _metrics.Dispose();
-    }
+    public void Dispose() => _metrics.Dispose();
 
     [Theory]
     [InlineData("/ab3xk9pq")]
@@ -117,7 +113,7 @@ public sealed class EdgeRequestLimiterTests : IDisposable
         (IConnectionMultiplexer redis, MockRedisState state) = MockRedis.Create();
         state.Hold = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         ValkeyRateLimitStore store = Store(redis);
-        using NotFoundEnumerationGuard guard = Guard(store);
+        NotFoundEnumerationGuard guard = Guard(store);
         using EdgeRequestLimiter limiter = Limiter(store, guard);
         HttpContext request = Request(path, method);
 
@@ -128,7 +124,7 @@ public sealed class EdgeRequestLimiterTests : IDisposable
 
         state.Hold.SetResult();
         Assert.True((await limit).IsAcquired);
-        Assert.False(await guard.IsShadowBannedAsync(request, "203.0.113.0/24", TestContext.Current.CancellationToken));
+        Assert.False(await guard.IsShadowBannedAsync(request, Visitor, TestContext.Current.CancellationToken));
         Assert.Equal(2, state.Calls);
     }
 
@@ -150,15 +146,20 @@ public sealed class EdgeRequestLimiterTests : IDisposable
     {
         (IConnectionMultiplexer redis, MockRedisState state) = MockRedis.Create();
         ValkeyRateLimitStore store = Store(redis);
-        await store.SetBanAsync("nf:203.0.113.0/24", TimeSpan.FromMinutes(15), TestContext.Current.CancellationToken);
-        using NotFoundEnumerationGuard guard = Guard(store);
+        NotFoundEnumerationGuard other = Guard(store);
+
+        while (await other.RegisterAsync(Visitor, TestContext.Current.CancellationToken) == NotFoundVerdict.WithinBudget)
+        {
+        }
+
+        NotFoundEnumerationGuard guard = Guard(store);
         using EdgeRequestLimiter limiter = Limiter(store, guard);
         HttpContext request = Request("/ab3xk9pq");
 
         (await AskAsMiddlewareAsync(limiter, request)).Dispose();
         int calls = state.Calls;
 
-        Assert.True(await guard.IsShadowBannedAsync(request, "203.0.113.0/24", TestContext.Current.CancellationToken));
+        Assert.True(await guard.IsShadowBannedAsync(request, Visitor, TestContext.Current.CancellationToken));
         Assert.Equal(calls, state.Calls);
     }
 
@@ -180,9 +181,8 @@ public sealed class EdgeRequestLimiterTests : IDisposable
     private EdgeRequestLimiter Limiter(IConnectionMultiplexer redis)
     {
         ValkeyRateLimitStore store = Store(redis);
-        _guards.Add(Guard(store));
 
-        return Limiter(store, _guards[^1]);
+        return Limiter(store, Guard(store));
     }
 
     private static EdgeRequestLimiter Limiter(ValkeyRateLimitStore store, NotFoundEnumerationGuard guard) => new(
@@ -210,6 +210,7 @@ public sealed class EdgeRequestLimiterTests : IDisposable
         var context = new DefaultHttpContext();
         context.Request.Method = method;
         context.Request.Path = path;
+        context.Request.Host = new HostString("go.example.com");
         context.Connection.RemoteIpAddress = IPAddress.Parse("203.0.113.42");
 
         return context;

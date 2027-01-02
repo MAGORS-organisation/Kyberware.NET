@@ -73,7 +73,8 @@ public sealed class AbuseOptions
     public int MaxDetailsLength { get; set; } = 4_000;
 
     /// <summary>
-    /// Whether a re-check that finds a target malicious quarantines the link on its own.
+    /// Whether a re-check that finds a target malicious quarantines the link on its own, and removes a malicious store URL
+    /// from its application.
     /// </summary>
     /// <remarks>
     /// On by default. The alternative — raise a report and wait for a human — sounds safer and is

@@ -83,8 +83,8 @@ internal static class OidcLogin
     }
 
     /// <summary>
-    /// Signs in with single sign-on: checks the settings, loads the discovery document, runs the browser, paste or
-    /// device sign-in, verifies the token with <c>GET /api/v1/tenants/me</c>, stores the sign-in and reports it.
+    /// Signs in with single sign-on: checks the settings and the audience, loads the discovery document, runs the browser,
+    /// paste or device sign-in, verifies the token with <c>GET /api/v1/tenants/me</c>, stores the sign-in and reports it.
     /// </summary>
     /// <param name="context">The context of the invocation.</param>
     /// <param name="request">What <c>kyberware login</c> decided.</param>
@@ -104,6 +104,8 @@ internal static class OidcLogin
 
         IOutputWriter steps = SignInWriter.For(context);
         ServerSignIn server = ServerSignIn.From(config, request.ServerAddress, steps);
+
+        bool audienceAccepted = await SignInAudience.AcceptAsync(context, steps, request, server, cancellationToken);
 
         Action<string>? verbose = null;
         if (context.Verbose)
@@ -127,11 +129,12 @@ internal static class OidcLogin
             ?? (access is { } payload ? JwtPayload.Account(payload) : null);
         string? role = access is { } claims ? JwtPayload.Role(claims) : null;
 
-        TenantResponse tenant = await VerifyAsync(context, request, server, tokens, access, cancellationToken);
+        TenantResponse tenant = await VerifyAsync(context, request, server, tokens, cancellationToken);
         (ICredentialStore store, string kind) = await StoreAsync(
             context,
             request,
             server,
+            audienceAccepted,
             discovery,
             scopes,
             tokens,
@@ -149,7 +152,6 @@ internal static class OidcLogin
     /// <param name="request">What <c>kyberware login</c> decided.</param>
     /// <param name="server">The server's single sign-on settings.</param>
     /// <param name="tokens">The tokens.</param>
-    /// <param name="access">The payload of the access token, or <see langword="null"/>.</param>
     /// <param name="cancellationToken">Cancels the request.</param>
     /// <returns>The workspace of the sign-in.</returns>
     /// <exception cref="CliException">
@@ -162,7 +164,6 @@ internal static class OidcLogin
         OidcLoginRequest request,
         ServerSignIn server,
         OidcTokens tokens,
-        JsonElement? access,
         CancellationToken cancellationToken)
     {
         KyberwareApiClient client = context.CreateApiClient(
@@ -177,26 +178,11 @@ internal static class OidcLogin
         }
         catch (KyberwareApiException ex) when (ex.StatusCode == 401)
         {
-            IReadOnlyList<string> audiences = access is { } payload ? JwtPayload.Audiences(payload) : [];
-            string audience = OidcText.Shown(server.Audience);
-            string clientId = OidcText.Shown(server.ClientId);
-            if (!audiences.Contains(server.Audience, StringComparer.Ordinal))
-            {
-                string sent = audiences.Count == 0 ? "no audience" : string.Join(", ", audiences.Select(OidcText.Shown));
-                throw new CliException(
-                    "The server did not accept the token from the identity provider: the token is for " + sent
-                        + ", but the server expects " + audience + ".",
-                    ExitCodes.Unauthorized,
-                    "Ask the identity provider's administrator to issue tokens for " + audience + " to client " + clientId
-                        + ", or the server operator to set the audience the identity provider uses.",
-                    ex);
-            }
-
             throw new CliException(
                 "The server did not accept the token from the identity provider.",
                 ExitCodes.Unauthorized,
                 "Ask the server operator to check its single sign-on settings (identity provider "
-                    + OidcText.Shown(server.Authority.OriginalString) + ", audience " + audience
+                    + OidcText.Shown(server.Authority.OriginalString) + ", audience " + OidcText.Shown(server.Audience)
                     + "); the server's log says why it refused the token.",
                 ex);
         }
@@ -223,6 +209,7 @@ internal static class OidcLogin
     /// <param name="context">The context of the invocation.</param>
     /// <param name="request">What <c>kyberware login</c> decided.</param>
     /// <param name="server">The server's single sign-on settings.</param>
+    /// <param name="audienceAccepted">Whether the user accepted an audience that is not the address of the server.</param>
     /// <param name="discovery">The discovery document.</param>
     /// <param name="scopes">The scopes the sign-in asked for.</param>
     /// <param name="tokens">The tokens.</param>
@@ -234,6 +221,7 @@ internal static class OidcLogin
         CliContext context,
         OidcLoginRequest request,
         ServerSignIn server,
+        bool audienceAccepted,
         OidcDiscovery discovery,
         IReadOnlyList<string> scopes,
         OidcTokens tokens,
@@ -272,6 +260,7 @@ internal static class OidcLogin
                     Issuer = discovery.Issuer,
                     ClientId = server.ClientId,
                     Audience = server.Audience,
+                    AudienceAccepted = audienceAccepted ? true : null,
                     Scopes = scopes,
                     TokenEndpoint = discovery.TokenEndpoint.AbsoluteUri,
                     RevocationEndpoint = discovery.RevocationEndpoint?.AbsoluteUri,

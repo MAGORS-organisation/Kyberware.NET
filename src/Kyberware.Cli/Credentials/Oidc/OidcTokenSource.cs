@@ -254,7 +254,7 @@ internal sealed class OidcTokenSource : IAccessTokenSource, IOidcSessionInfo
     /// The identity provider could not be reached or answered outside the protocol, the lock was not taken in time
     /// (exit code <see cref="ExitCodes.ServerError"/>), the stored session is not usable (exit code
     /// <see cref="ExitCodes.Unauthorized"/>), or the new tokens fail their checks (exit code
-    /// <see cref="ExitCodes.InvalidData"/>).
+    /// <see cref="ExitCodes.InvalidData"/>, or <see cref="ExitCodes.Unauthorized"/> for another audience).
     /// </exception>
     private async Task<Renewal> RenewLockedAsync(OidcSession current, TokenSourceLog log, CancellationToken cancellationToken)
     {
@@ -308,7 +308,7 @@ internal sealed class OidcTokenSource : IAccessTokenSource, IOidcSessionInfo
             throw OidcHttp.StatusFailure(tokenEndpoint, HttpMethod.Post.Method, answer.Status);
         }
 
-        OidcTokens tokens = OidcTokens.Read(answer, Now, ServerSignInOf(oidc, tokenEndpoint), refreshToken, checkSize: false);
+        OidcTokens tokens = OidcTokens.Read(answer, Now, ServerSignInOf(oidc, tokenEndpoint), refreshToken, checkSize: false, SignInAgainHint);
         OidcSession renewed = new(recorded, tokens.AccessToken, tokens.RefreshToken, tokens.ExpiresAt);
         if (tokens.AccessToken.Length + (tokens.RefreshToken?.Length ?? 0) > OidcConstants.MaxTokenCharacters)
         {

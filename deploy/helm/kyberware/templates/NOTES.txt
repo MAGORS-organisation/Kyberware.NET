@@ -119,14 +119,28 @@ The bundled images are Bitnami builds pinned by digest in values.yaml:
 {{- if .Values.valkey.enabled }} Valkey 9 (Compose and CI test Valkey 8){{ end }}.
 {{- if .Values.postgresql.enabled }}
 The Bitnami image has no pg_partman: click_events and sdk_events partition maintenance runs
-through the plain-SQL fallbacks kyberware_click_events_maintain() and kyberware_sdk_events_maintain(), which
+through the plain-SQL fallbacks kyberware_click_events_maintain(7, 180) and kyberware_sdk_events_maintain(7, 180), which
 must run daily. A running control plane creates partitions ahead of time (the rollup worker hourly,
 the retention job on every run) and drops expired ones itself at Kyberware:Privacy:Retention:RawDays,
 but only while both the rollup and the retention worker run and dry run is off. In any other
 case, and with control.config.analytics.provider=clickhouse, schedule
-"SELECT kyberware_click_events_maintain(), kyberware_sdk_events_maintain();" (pg_cron, cron or a CronJob)
+"SELECT kyberware_click_events_maintain(7, 180), kyberware_sdk_events_maintain(7, 180);" (pg_cron, cron or a CronJob)
 with the role that owns the tables ({{ .Values.postgresql.auth.username }});
-with their defaults they keep 7 days ahead and drop partitions older than 180 days.
+with these numbers they keep 7 days ahead and drop partitions older than 180 days.
+{{- end }}
+{{- end }}
+{{- if .Values.valkey.enabled }}
+{{- if not .Values.valkey.auth.enabled }}
+
+WARNING — valkey.auth.enabled=false: each pod that can connect to {{ include "kyberware.valkey.host" . }}:6379 can change
+where the short links go. Set it to true, and set valkey.auth.password.
+{{- else if .Values.secrets.existingSecret }}
+
+NOTE — password of the bundled Valkey: the chart cannot look into the Secret "{{ .Values.secrets.existingSecret }}". Its key
+"{{ .Values.secrets.keys.valkeyConnectionString }}" must have the password of Valkey, or both services work without the shared cache:
+     {{ include "kyberware.valkey.host" . }}:6379,password=<the password of Valkey>
+After a change of the Secret, start the pods again:
+     kubectl -n {{ .Release.Namespace }} rollout restart deploy/{{ include "kyberware.edge.fullname" . }} deploy/{{ include "kyberware.control.fullname" . }}
 {{- end }}
 {{- end }}
 {{- $owner := .Values.secrets.keys.postgresConnectionString }}

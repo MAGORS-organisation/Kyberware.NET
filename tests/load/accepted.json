@@ -1,8 +1,8 @@
 {
   "base": "1.0.0-a3",
-  "reason": "Issue 59: each visit is counted in Valkey, so that all replicas together have one limit. This needs five more commands for each visit: the call of a script, and the four commands that the script runs. The call goes to Valkey together with the question for the shadow ban, so a visit needs no further round trip. It takes about 0.04 ms more.",
+  "reason": "Issue 59: each visit is counted in Valkey, so that all replicas together have one limit. This needs five more commands for each visit: the call of a script, and the four commands that the script runs. The call goes to Valkey together with the question for the shadow ban, so a visit needs no further round trip. It takes about 0.04 ms more. A slug that does not exist needs two further commands: it counts for its address and for its network. The one script that counted it before does both, so this needs no further round trip and no more time.",
   "hot": { "valkey": 5 },
   "first": { "valkey": 5 },
-  "unknown": { "valkey": 5 },
+  "unknown": { "valkey": 7 },
   "time": 0.05
 }

@@ -67,6 +67,7 @@ internal sealed class ApiDownload : IAsyncDisposable
     /// </param>
     /// <param name="accept">The <c>Accept</c> header, for example <c>text/csv, application/problem+json</c>.</param>
     /// <param name="cancellationToken">Cancels the request; the body is read with the caller's own token.</param>
+    /// <param name="retryOnRateLimit">Whether to wait out a rate limit, as in <see cref="KyberwareApiClient.GetAsync{T}"/>.</param>
     /// <returns>The download, which the caller disposes.</returns>
     /// <exception cref="KyberwareApiException">The server answered with a status outside 2xx.</exception>
     /// <exception cref="CliException">The server could not be reached, or it redirected the request.</exception>
@@ -79,16 +80,24 @@ internal sealed class ApiDownload : IAsyncDisposable
         string path,
         IReadOnlyDictionary<string, string?>? query,
         string accept,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        bool retryOnRateLimit = false)
     {
         ArgumentNullException.ThrowIfNull(api);
         ArgumentException.ThrowIfNullOrWhiteSpace(path);
         ArgumentException.ThrowIfNullOrWhiteSpace(accept);
 
-        using HttpRequestMessage request = new(HttpMethod.Get, new Uri(Target(path, query), UriKind.Relative));
-        _ = request.Headers.TryAddWithoutValidation("Accept", accept);
+        HttpResponseMessage response;
+        if (retryOnRateLimit)
+        {
+            response = await api.SendRawWithWaitAsync(Request, cancellationToken);
+        }
+        else
+        {
+            using HttpRequestMessage request = Request();
+            response = await api.SendRawAsync(request, cancellationToken);
+        }
 
-        HttpResponseMessage response = await api.SendRawAsync(request, cancellationToken);
         try
         {
             Stream body = await response.Content.ReadAsStreamAsync(cancellationToken);
@@ -98,6 +107,13 @@ internal sealed class ApiDownload : IAsyncDisposable
         {
             response.Dispose();
             throw;
+        }
+
+        HttpRequestMessage Request()
+        {
+            HttpRequestMessage request = new(HttpMethod.Get, new Uri(Target(path, query), UriKind.Relative));
+            _ = request.Headers.TryAddWithoutValidation("Accept", accept);
+            return request;
         }
     }
 

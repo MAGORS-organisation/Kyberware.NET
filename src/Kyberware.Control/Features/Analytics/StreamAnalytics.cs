@@ -6,6 +6,7 @@ using System.Runtime.CompilerServices;
 using System.Text.Json;
 
 using Kyberware.Analytics.Postgres;
+using Kyberware.Control.Identity;
 using Kyberware.Domain.Analytics;
 using Kyberware.Domain.Ports;
 
@@ -73,6 +74,8 @@ public static class StreamAnalytics
     /// <param name="intervalSeconds">How often the server counts again, in seconds.</param>
     /// <param name="context">The request.</param>
     /// <param name="store">The analytics store.</param>
+    /// <param name="gate">Limits how many queries run at the same time.</param>
+    /// <param name="credentials">Says if the credential of the request is still valid.</param>
     /// <param name="timeProvider">Clock.</param>
     /// <returns>The event stream, or a problem document when the query is not valid.</returns>
     /// <exception cref="ArgumentNullException">An argument is <see langword="null"/>.</exception>
@@ -85,10 +88,14 @@ public static class StreamAnalytics
         [FromQuery(Name = "interval_seconds"), Range(MinIntervalSeconds, MaxIntervalSeconds), DefaultValue(DefaultIntervalSeconds)] int? intervalSeconds,
         HttpContext context,
         IClickAnalyticsStore store,
+        AnalyticsGate gate,
+        LiveCredential credentials,
         TimeProvider timeProvider)
     {
         ArgumentNullException.ThrowIfNull(context);
         ArgumentNullException.ThrowIfNull(store);
+        ArgumentNullException.ThrowIfNull(gate);
+        ArgumentNullException.ThrowIfNull(credentials);
         ArgumentNullException.ThrowIfNull(timeProvider);
 
         AnalyticsQueryBinding binding = AnalyticsQueryBinder.Bind(report, context, timeProvider);
@@ -117,7 +124,18 @@ public static class StreamAnalytics
         bool follow = report.To is null;
 
         return TypedResults.ServerSentEvents(
-            PollAsync(query, follow, store, timeProvider, interval, lease, context.RequestAborted));
+            PollAsync(query, follow, CountAsync, timeProvider, interval, lease, context.RequestAborted));
+
+        // A stream lives longer than the check of its request, so each poll repeats this check. It holds its place only
+        // during the check and the query, and not while the client reads the event.
+        async Task<FunnelSummary?> CountAsync(Func<AnalyticsQuery> next, CancellationToken cancellationToken)
+        {
+            using IDisposable place = await gate.EnterPollAsync(query.TenantId, cancellationToken);
+
+            return await credentials.IsValidAsync(context, cancellationToken)
+                ? await store.GetFunnelAsync(next(), cancellationToken)
+                : null;
+        }
     }
 
     /// <summary>
@@ -126,9 +144,10 @@ public static class StreamAnalytics
     /// <param name="query">The bound, tenant scoped query.</param>
     /// <param name="follow">Whether the window keeps its width and moves with the clock, which is
     /// the case when the caller named no end.</param>
-    /// <param name="store">The analytics store.</param>
+    /// <param name="count">Counts once. It asks for the query when it can start, and gives nothing when the credential is not
+    /// valid anymore. The stream then ends.</param>
     /// <param name="timeProvider">Clock, also driving the timer so a test can advance it.</param>
-    /// <param name="interval">Polling interval.</param>
+    /// <param name="interval">The time from the end of a poll to the next one.</param>
     /// <param name="lease">Per-tenant concurrent stream lease released on stream completion.</param>
     /// <param name="cancellationToken">Cancelled when the client disconnects.</param>
     /// <returns>The stream of events.</returns>
@@ -136,13 +155,13 @@ public static class StreamAnalytics
     /// A heartbeat is emitted when nothing changed, for the unglamorous reason that a proxy will
     /// close an idle connection and a dashboard will then show stale numbers with no error.
     /// </remarks>
-    private static async IAsyncEnumerable<SseItem<string>> PollAsync(
+    internal static async IAsyncEnumerable<SseItem<string>> PollAsync(
         AnalyticsQuery query,
         bool follow,
-        IClickAnalyticsStore store,
+        Func<Func<AnalyticsQuery>, CancellationToken, Task<FunnelSummary?>> count,
         TimeProvider timeProvider,
         TimeSpan interval,
-        StreamLease lease,
+        IDisposable lease,
         [EnumeratorCancellation] CancellationToken cancellationToken)
     {
         try
@@ -151,25 +170,22 @@ public static class StreamAnalytics
             TimeSpan width = query.To - query.From;
             DateTimeOffset deadline = timeProvider.GetUtcNow().Add(MaxStreamDuration);
 
-            using PeriodicTimer timer = new(interval, timeProvider);
-
             while (!cancellationToken.IsCancellationRequested && timeProvider.GetUtcNow() < deadline)
             {
                 FunnelSummary? summary = null;
 
-                if (follow)
-                {
-                    DateTimeOffset now = timeProvider.GetUtcNow();
-                    query = query with { From = now - width, To = now };
-                }
-
                 try
                 {
-                    summary = await store.GetFunnelAsync(query, cancellationToken);
+                    summary = await count(Next, cancellationToken);
                 }
                 catch (OperationCanceledException)
                 {
                     // The client went away. Ending the enumeration is the whole of the cleanup.
+                    yield break;
+                }
+
+                if (summary is null)
+                {
                     yield break;
                 }
 
@@ -192,21 +208,21 @@ public static class StreamAnalytics
                     yield break;
                 }
 
-                bool ticked;
-
                 try
                 {
-                    ticked = await timer.WaitForNextTickAsync(cancellationToken);
+                    await Task.Delay(interval, timeProvider, cancellationToken);
                 }
                 catch (OperationCanceledException)
                 {
                     yield break;
                 }
+            }
 
-                if (!ticked)
-                {
-                    yield break;
-                }
+            AnalyticsQuery Next()
+            {
+                DateTimeOffset now = timeProvider.GetUtcNow();
+
+                return follow ? query with { From = now - width, To = now } : query;
             }
         }
         finally

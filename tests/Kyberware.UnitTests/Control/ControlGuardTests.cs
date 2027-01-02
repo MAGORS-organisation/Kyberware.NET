@@ -72,6 +72,23 @@ public sealed class ControlGuardTests
             Response(DomainVerificationService.OkStatus)));
     }
 
+    /// <summary>A host with a public and a private address fails the check of its name each night, but it still answers.</summary>
+    [Fact]
+    public void LooksLikeTakeover_AHostThatAnswersOverHttps_IsNone()
+    {
+        DomainVerificationResponse answered = Response(DomainVerificationService.FailedStatus, "dns.unresolved");
+        answered = answered with
+        {
+            Checks =
+            [
+                .. answered.Checks,
+                new VerificationCheckResult { Kind = DomainVerificationService.TlsKind, Status = DomainVerificationService.OkStatus },
+            ],
+        };
+
+        Assert.False(DomainVerificationWorker.LooksLikeTakeover(servedBefore: true, answered));
+    }
+
     [Fact]
     public void AuthAttemptLimiter_InventingANewKeyPrefixPerRequest_DoesNotBuyUnlimitedVerifications()
     {

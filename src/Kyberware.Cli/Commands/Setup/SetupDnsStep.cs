@@ -123,10 +123,7 @@ internal static class SetupDnsStep
         wizard.Output.Info(
             "If your DNS provider adds the domain by itself, enter only the part before your zone, for example _kyberware-verify.go"
                 + " for go.example.com.");
-        if (!domain.IsActive)
-        {
-            wizard.Output.Info(DomainGetCommand.ClaimNote(host));
-        }
+        wizard.Output.Info(DomainGetCommand.ClaimNote(domain));
 
         OwnershipCheck? check = null;
         if (await wizard.Prompt.ConfirmAsync(SetupQuestions.CheckRecord, true, cancellationToken))

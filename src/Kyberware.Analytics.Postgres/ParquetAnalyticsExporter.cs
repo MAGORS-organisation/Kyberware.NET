@@ -1,5 +1,5 @@
+using Parquet;
 using Parquet.Schema;
-using Parquet.Serialization;
 
 namespace Kyberware.Analytics.Postgres;
 
@@ -16,13 +16,19 @@ namespace Kyberware.Analytics.Postgres;
 /// editor.
 /// </para>
 /// <para>
-/// Written through the untyped serializer rather than a mapped class, because the schema is the
-/// contract: the column names are chosen here, next to the CSV headers they must match, instead of
+/// The schema is the contract: the column names are chosen here, next to the CSV headers they must match, instead of
 /// falling out of C# property naming.
+/// </para>
+/// <para>
+/// The file has a row group for each <see cref="RowsPerGroup"/> rows. Only the columns of one group are in memory, and a
+/// complete group goes to the destination before the next one starts.
 /// </para>
 /// </remarks>
 public sealed class ParquetAnalyticsExporter : IAnalyticsExporter
 {
+    /// <summary>The rows of one row group.</summary>
+    internal const int RowsPerGroup = 10_000;
+
     /// <inheritdoc />
     public string Format => AnalyticsExportFormats.Parquet;
 
@@ -33,136 +39,197 @@ public sealed class ParquetAnalyticsExporter : IAnalyticsExporter
     public string FileExtension => "parquet";
 
     /// <inheritdoc />
-    public async Task WriteTimeSeriesAsync(
+    public Task WriteTimeSeriesAsync(
         Stream destination,
         IReadOnlyList<TimeSeriesPoint> rows,
         CancellationToken ct)
     {
-        ArgumentNullException.ThrowIfNull(destination);
-        ArgumentNullException.ThrowIfNull(rows);
+        DataField<DateTime> bucket = new("bucket");
+        DataField<long> clicks = new("clicks");
+        DataField<long> installs = new("installs");
+        DataField<long> conversions = new("conversions");
 
-        ParquetSchema schema = new(
-            new DataField<DateTime>("bucket"),
-            new DataField<long>("clicks"),
-            new DataField<long>("installs"),
-            new DataField<long>("conversions"));
-
-        List<IDictionary<string, object?>> data = new(rows.Count);
-
-        foreach (TimeSeriesPoint row in rows)
-        {
-            data.Add(new Dictionary<string, object?>(StringComparer.Ordinal)
+        return WriteAsync(
+            destination,
+            new ParquetSchema(bucket, clicks, installs, conversions),
+            rows,
+            async (group, chunk) =>
             {
-                ["bucket"] = row.Bucket.UtcDateTime,
-                ["clicks"] = row.Clicks,
-                ["installs"] = row.Installs,
-                ["conversions"] = row.Conversions,
-            });
-        }
-
-        await WriteBufferedAsync(destination, data, schema, ct);
+                await group.WriteAsync<DateTime>(bucket, Column(chunk, static row => row.Bucket.UtcDateTime), cancellationToken: ct);
+                await group.WriteAsync<long>(clicks, Column(chunk, static row => row.Clicks), cancellationToken: ct);
+                await group.WriteAsync<long>(installs, Column(chunk, static row => row.Installs), cancellationToken: ct);
+                await group.WriteAsync<long>(conversions, Column(chunk, static row => row.Conversions), cancellationToken: ct);
+            },
+            ct);
     }
 
     /// <inheritdoc />
-    public async Task WriteBreakdownAsync(
+    public Task WriteBreakdownAsync(
         Stream destination,
         string dimension,
         IReadOnlyList<BreakdownRow> rows,
         CancellationToken ct)
     {
-        ArgumentNullException.ThrowIfNull(destination);
         ArgumentException.ThrowIfNullOrWhiteSpace(dimension);
-        ArgumentNullException.ThrowIfNull(rows);
 
-        ParquetSchema schema = new(
-            new DataField<string>("dimension"),
-            new DataField<string>("key"),
-            new DataField<long>("clicks"),
-            new DataField<long>("installs"),
-            new ListField(
-                "values",
-                new StructField(
-                    "element",
-                    new DataField<string>("currency", nullable: true),
-                    new DataField<decimal>("value"))));
+        DataField<string> dimensionName = new("dimension");
+        DataField<string> key = new("key");
+        DataField<long> clicks = new("clicks");
+        DataField<long> installs = new("installs");
+        DataField<string> currency = new("currency", nullable: true);
+        DataField<decimal> value = new("value");
+        ListField values = new("values", new StructField("element", currency, value));
+        DataField<bool?> truncated = new("values_truncated");
 
-        List<IDictionary<string, object?>> data = new(rows.Count);
-
-        foreach (BreakdownRow row in rows)
-        {
-            data.Add(new Dictionary<string, object?>(StringComparer.Ordinal)
+        return WriteAsync(
+            destination,
+            new ParquetSchema(dimensionName, key, clicks, installs, values, truncated),
+            rows,
+            async (group, chunk) =>
             {
-                ["dimension"] = dimension,
-                ["key"] = row.Key,
-                ["clicks"] = row.Clicks,
-                ["installs"] = row.Installs,
+                await group.WriteAsync(dimensionName, Column(chunk, _ => dimension));
+                await group.WriteAsync(key, Column(chunk, static row => row.Key));
+                await group.WriteAsync<long>(clicks, Column(chunk, static row => row.Clicks), cancellationToken: ct);
+                await group.WriteAsync<long>(installs, Column(chunk, static row => row.Installs), cancellationToken: ct);
 
-                // A group without a conversion that has a value gets an empty list, not a zero:
-                // BreakdownRow draws that distinction and the export must not erase it.
-                ["values"] = row.Values.Select(Amount).ToList(),
-            });
-        }
-
-        await WriteBufferedAsync(destination, data, schema, ct);
+                AmountColumns amounts = AmountColumns.Of(chunk, values, currency, value);
+                await group.WriteAllPartsAsync<ReadOnlyMemory<char>>(
+                    currency, amounts.Currencies, amounts.CurrencyLevels, amounts.Repetitions, ct);
+                await group.WriteAllPartsAsync<decimal>(value, amounts.Values, amounts.ValueLevels, amounts.Repetitions, ct);
+                await group.WriteAsync<bool>(truncated, Column(chunk, static row => row.ValuesTruncated), cancellationToken: ct);
+            },
+            ct);
     }
 
     /// <inheritdoc />
-    public async Task WriteMatchTypesAsync(
+    public Task WriteMatchTypesAsync(
         Stream destination,
         IReadOnlyList<MatchTypeSummary> rows,
         CancellationToken ct)
     {
+        DataField<string> matchType = new("match_type");
+        DataField<long> count = new("count");
+        DataField<decimal> confidence = new("average_confidence");
+
+        return WriteAsync(
+            destination,
+            new ParquetSchema(matchType, count, confidence),
+            rows,
+            async (group, chunk) =>
+            {
+                await group.WriteAsync(matchType, Column(chunk, static row => row.MatchType));
+                await group.WriteAsync<long>(count, Column(chunk, static row => row.Count), cancellationToken: ct);
+                await group.WriteAsync<decimal>(confidence, Column(chunk, static row => row.AverageConfidence), cancellationToken: ct);
+            },
+            ct);
+    }
+
+    private static TValue[] Column<TRow, TValue>(ArraySegment<TRow> rows, Func<TRow, TValue> read)
+    {
+        TValue[] column = new TValue[rows.Count];
+
+        for (int i = 0; i < column.Length; i++)
+        {
+            column[i] = read(rows[i]);
+        }
+
+        return column;
+    }
+
+    /// <summary>Writes the rows group by group.</summary>
+    private static async Task WriteAsync<T>(
+        Stream destination,
+        ParquetSchema schema,
+        IReadOnlyList<T> rows,
+        Func<ParquetRowGroupWriter, ArraySegment<T>, Task> writeColumns,
+        CancellationToken ct)
+    {
         ArgumentNullException.ThrowIfNull(destination);
         ArgumentNullException.ThrowIfNull(rows);
 
-        ParquetSchema schema = new(
-            new DataField<string>("match_type"),
-            new DataField<long>("count"),
-            new DataField<decimal>("average_confidence"));
+        await using ParquetGroupBuffer buffer = new();
 
-        List<IDictionary<string, object?>> data = new(rows.Count);
-
-        foreach (MatchTypeSummary row in rows)
+        await using (ParquetWriter writer = await ParquetWriter.CreateAsync(schema, buffer, cancellationToken: ct))
         {
-            data.Add(new Dictionary<string, object?>(StringComparer.Ordinal)
+            T[] chunk = new T[Math.Min(rows.Count, RowsPerGroup)];
+
+            for (int start = 0; start < rows.Count; start += RowsPerGroup)
             {
-                ["match_type"] = row.MatchType,
-                ["count"] = row.Count,
-                ["average_confidence"] = row.AverageConfidence,
-            });
+                int size = Math.Min(rows.Count - start, RowsPerGroup);
+
+                for (int i = 0; i < size; i++)
+                {
+                    chunk[i] = rows[start + i];
+                }
+
+                using (ParquetRowGroupWriter group = writer.CreateRowGroup())
+                {
+                    await writeColumns(group, new ArraySegment<T>(chunk, 0, size));
+                    group.CompleteValidate();
+                }
+
+                await buffer.MoveToAsync(destination, ct);
+            }
         }
 
-        await WriteBufferedAsync(destination, data, schema, ct);
+        await buffer.MoveToAsync(destination, ct);
+        await destination.FlushAsync(ct);
     }
 
-    private static Dictionary<string, object?> Amount(CurrencyAmount amount) => new(StringComparer.Ordinal)
+    /// <summary>The amounts of some rows as the two columns of a list, with the levels that say where each list starts and ends.</summary>
+    private sealed record AmountColumns(
+        ReadOnlyMemory<char>[] Currencies,
+        int[] CurrencyLevels,
+        decimal[] Values,
+        int[] ValueLevels,
+        int[] Repetitions)
     {
-        ["currency"] = amount.Currency,
-        ["value"] = amount.Value,
-    };
+        internal static AmountColumns Of(
+            ArraySegment<BreakdownRow> rows,
+            ListField list,
+            DataField currency,
+            DataField value)
+        {
+            List<ReadOnlyMemory<char>> currencies = [];
+            List<int> currencyLevels = [];
+            List<decimal> values = [];
+            List<int> valueLevels = [];
+            List<int> repetitions = [];
 
-    /// <summary>
-    /// Assembles the Parquet file in memory and copies it to the destination asynchronously.
-    /// </summary>
-    /// <remarks>
-    /// Parquet.Net flushes its column pages with synchronous writes, which Kestrel refuses on a
-    /// response body (<c>AllowSynchronousIO</c> is off): written straight to the response, the
-    /// export died mid-stream with a 500 the client saw as a truncated file. An export is bounded
-    /// (at most <see cref="AnalyticsLimits.MaxExportRows"/> rows, or one point per bucket of a
-    /// window of at most two years), so the whole file fits comfortably in memory.
-    /// </remarks>
-    private static async Task WriteBufferedAsync(
-        Stream destination,
-        IReadOnlyList<IDictionary<string, object?>> data,
-        ParquetSchema schema,
-        CancellationToken ct)
-    {
-        using MemoryStream buffer = new();
+            // The level of a list that is there and has no element.
+            int empty = list.MaxDefinitionLevel - 1;
 
-        await ParquetSerializer.SerializeUntypedAsync(data, schema, buffer, cancellationToken: ct);
+            foreach (BreakdownRow row in rows)
+            {
+                // A group without a conversion that has a value gets an empty list, not a zero:
+                // BreakdownRow draws that distinction and the export must not erase it.
+                if (row.Values.Count == 0)
+                {
+                    repetitions.Add(0);
+                    currencyLevels.Add(empty);
+                    valueLevels.Add(empty);
+                }
 
-        buffer.Position = 0;
-        await buffer.CopyToAsync(destination, ct);
-        await destination.FlushAsync(ct);
+                for (int i = 0; i < row.Values.Count; i++)
+                {
+                    CurrencyAmount amount = row.Values[i];
+                    repetitions.Add(i == 0 ? 0 : currency.MaxRepetitionLevel);
+                    values.Add(amount.Value);
+                    valueLevels.Add(value.MaxDefinitionLevel);
+
+                    if (amount.Currency is { } code)
+                    {
+                        currencies.Add(code.AsMemory());
+                        currencyLevels.Add(currency.MaxDefinitionLevel);
+                    }
+                    else
+                    {
+                        currencyLevels.Add(currency.MaxDefinitionLevel - 1);
+                    }
+                }
+            }
+
+            return new AmountColumns([.. currencies], [.. currencyLevels], [.. values], [.. valueLevels], [.. repetitions]);
+        }
     }
 }

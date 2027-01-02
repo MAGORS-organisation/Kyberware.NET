@@ -92,8 +92,8 @@ public static class AttributionEndpointExtensions
                 + "`expires_in` is not zero. In the consent mode `off`, the control plane reads and stores nothing.\n\n"
                 + "An installation can make 5 calls in one hour. A caller network (`/24` or `/48`) can make 600 calls in one "
                 + "minute for each tenant (`Kyberware:RateLimits:ResolvePerNetworkPerMinute`, `0` switches this limit off). "
-                + "The limit of the network is only for public addresses. The users of a server that relays the calls from "
-                + "one address share this limit, so raise it or switch it off."
+                + "For each tenant, all clients without a public address together have 20 times this limit. The users of a server "
+                + "that relays the calls from one public address share the limit of one network, so raise it or switch it off."
                 + smallBody)
             .Accepts<ResolveRequestDto>("application/json")
             .Produces<ResolveResponseDto>(StatusCodes.Status200OK, "application/json")
@@ -110,11 +110,14 @@ public static class AttributionEndpointExtensions
                 + "An installation can make 60 calls at once and 30 calls in one minute. Without `install_id`, this is the "
                 + "limit of the caller network: 30 calls in one minute. A caller network (`/24` or `/48`) can also make 600 "
                 + "calls in one minute for each tenant (`Kyberware:RateLimits:LinkResolvePerNetworkPerMinute`, `0` switches "
-                + "this limit off). For each 30 calls of this limit, a network can name one slug that does not exist: 20 for "
-                + "600. The same slug counts once, and the events `link_open` count too. After these, each call of the "
-                + "network is refused until the minute is over. The limit of the network is only for public addresses. The "
-                + "users of a server that relays the calls from one address share it, so raise it. With `0`, each person who "
-                + "has an SDK key can test any number of slugs."
+                + "this limit off). For each 30 calls of this limit, a network can name one unknown slug: 20 for 600. A slug on "
+                + "a domain of the tenant is unknown when no short link has it. It is also unknown when its short link is "
+                + "switched off, has not started, has ended, or is in quarantine. The same slug counts once. The slugs of "
+                + "`link_open` events and of `/v1/login-hints` count too. After these, each call of the network is refused until "
+                + "the minute is over. For each tenant, all clients without a public address together have 20 times the calls and "
+                + "20 times the unknown slugs of one network. The users of a server that relays the calls from one public address "
+                + "share the limit of one network, so raise it. With `0`, each person who has an SDK key can test any number of "
+                + "slugs."
                 + smallBody)
             .Accepts<ResolveLinkRequestDto>("application/json")
             .Produces<ResolveResponseDto>(StatusCodes.Status200OK, "application/json")
@@ -151,9 +154,9 @@ public static class AttributionEndpointExtensions
                 + "Each event counts for the limits. An installation can send 120 events at once and 60 events in one minute. "
                 + "A caller network (`/24` or `/48`) can send 6,000 events in one minute for each tenant "
                 + "(`Kyberware:RateLimits:EventsPerNetworkPerMinute`, `0` switches this limit off). For this limit, a batch counts "
-                + "as at least one event for each 10 KiB. The limit of the network "
-                + "is only for public addresses. The users of a server that relays the events from one address share it, so "
-                + "raise it or switch it off. A `link_open` with a slug that does not exist counts for the limit of "
+                + "as at least one event for each 10 KiB. For each tenant, all clients without a public address together have 20 "
+                + "times this limit. The users of a server that relays the events from one public address share the limit of one "
+                + "network, so raise it or switch it off. A `link_open` with an unknown slug counts for the limit of "
                 + "`/v1/resolve-link`. When a network has named too many of them, its `link_open` events make no attribution "
                 + "until the minute is over. The control plane stores these events as usual, and the answer does not change.\n\n"
                 + string.Create(
@@ -170,11 +173,14 @@ public static class AttributionEndpointExtensions
             .WithDescription(
                 "Call it when a visitor of your website signs in after a click on a short link. When the same account signs "
                 + "in to your app, `POST /v1/resolve` with the same `login_key` finds the click, and `match_type` is `login`. "
-                + "Send a hash of the account in `login_key`, and send `click_id` or `url` for the click. Without the "
+                + "Send the login key of the account in `login_key`, and send `click_id` or `url` for the click. Without the "
                 + "attribution consent, or when a consent mode does not permit the connection, the control plane stores "
                 + "nothing, and `accepted` is `false`. A login hint is valid for 24 hours "
                 + "(`Kyberware:Attribution:LoginWindowHours`). A caller network can make 60 calls in one minute for each "
-                + "tenant."
+                + "tenant.\n\n"
+                + "When the control plane needs `url`, an unknown slug gets `404`, and it counts for the limit of "
+                + "`/v1/resolve-link`. When a network has named too many of them, each call that needs `url` gets `429` until the "
+                + "minute is over."
                 + smallBody)
             .Accepts<LoginHintRequestDto>("application/json")
             .Produces<LoginHintResponseDto>(StatusCodes.Status202Accepted, "application/json")
@@ -258,12 +264,10 @@ public static class AttributionEndpointExtensions
 
         // The network is charged first, so that a call it refuses does not also spend one of the
         // installation's few resolves.
-        if (AttributionRateLimiters.LimitsNetworkOf(context.Connection.RemoteIpAddress))
-        {
-            using RateLimitLease network = await limiters.AcquireResolveFromNetworkAsync(
-                CallerNetworkKey(caller, context),
-                cancellationToken);
+        string networkKey = limiters.KeyOf(caller.TenantId, context.Connection.RemoteIpAddress);
 
+        using (RateLimitLease network = await limiters.AcquireResolveFromNetworkAsync(networkKey, cancellationToken))
+        {
             if (!network.IsAcquired)
             {
                 metrics.Rejected(AttributionMetrics.NetworkRateLimitedOutcome);
@@ -272,7 +276,7 @@ public static class AttributionEndpointExtensions
                     AttributionRateLimiters.RetryAfter(network),
                     string.Create(
                         CultureInfo.InvariantCulture,
-                        $"This network may resolve {limits.CurrentValue.ResolvePerNetworkPerMinute} installations per minute. Back off and retry."));
+                        $"This network may resolve {limits.CurrentValue.ResolvePerNetworkPerMinute * AttributionRateLimiters.NetworksOf(networkKey)} installations per minute. Back off and retry."));
             }
         }
 
@@ -296,11 +300,9 @@ public static class AttributionEndpointExtensions
         // The limit above is keyed on install_id, which the caller chooses: it bounds a correct SDK,
         // not somebody guessing six-letter codes with a fresh install_id per guess. Guessing is
         // bounded by where it comes from instead, and only wrong codes are charged.
-        string guesserKey = CallerNetworkKey(caller, context);
-
         bool presentsClaimCode = !string.IsNullOrWhiteSpace(request.ClaimCode);
 
-        if (presentsClaimCode && await limiters.IsClaimCodeGuessingBlockedAsync(guesserKey, cancellationToken))
+        if (presentsClaimCode && await limiters.IsClaimCodeGuessingBlockedAsync(networkKey, cancellationToken))
         {
             metrics.Rejected("rate_limited");
 
@@ -319,7 +321,7 @@ public static class AttributionEndpointExtensions
         {
             if (status != ClaimCodeStatus.Disabled)
             {
-                await limiters.RegisterClaimCodeFailureAsync(guesserKey, cancellationToken);
+                await limiters.RegisterClaimCodeFailureAsync(networkKey, cancellationToken);
             }
 
             return ClaimCodeProblem(status);
@@ -360,9 +362,7 @@ public static class AttributionEndpointExtensions
         AttributionOptions current = options.CurrentValue;
 
         // install_id is the caller's choice, so its limit does not bound a client that sends a new one with every batch.
-        string? limitedNetwork = AttributionRateLimiters.LimitsNetworkOf(context.Connection.RemoteIpAddress)
-            ? CallerNetworkKey(caller, context)
-            : null;
+        string networkKey = limiters.KeyOf(caller.TenantId, context.Connection.RemoteIpAddress);
 
         long size = 0;
         BodyResult<EventBatchDto> body = await ReadBodyAsync(
@@ -373,7 +373,7 @@ public static class AttributionEndpointExtensions
             async () =>
             {
                 (size, IResult? refusal) =
-                    await ReceiveAsync(context, current.MaxRequestBytes, limitedNetwork, limiters, metrics, timeProvider, cancellationToken);
+                    await ReceiveAsync(context, current.MaxRequestBytes, networkKey, limiters, metrics, timeProvider, cancellationToken);
 
                 return refusal;
             });
@@ -404,13 +404,11 @@ public static class AttributionEndpointExtensions
         }
 
         // The caller's network first, for the same reason as on resolve.
-        if (limitedNetwork is not null)
+        using (RateLimitLease network = await limiters.AcquireEventsFromNetworkAsync(
+                   networkKey,
+                   AttributionRateLimiters.CostOf(batch.Events.Count, size),
+                   cancellationToken))
         {
-            using RateLimitLease network = await limiters.AcquireEventsFromNetworkAsync(
-                limitedNetwork,
-                AttributionRateLimiters.CostOf(batch.Events.Count, size),
-                cancellationToken);
-
             if (!network.IsAcquired)
             {
                 metrics.Rejected(AttributionMetrics.NetworkRateLimitedOutcome);
@@ -419,7 +417,7 @@ public static class AttributionEndpointExtensions
                     AttributionRateLimiters.RetryAfter(network),
                     string.Create(
                         CultureInfo.InvariantCulture,
-                        $"This network may send {limits.CurrentValue.EventsPerNetworkPerMinute} events per minute. Back off exponentially and retry."));
+                        $"This network may send {limits.CurrentValue.EventsPerNetworkPerMinute * AttributionRateLimiters.NetworksOf(networkKey)} events per minute. Back off exponentially and retry."));
             }
         }
 
@@ -439,7 +437,7 @@ public static class AttributionEndpointExtensions
                 "The event budget of this installation is spent. Back off exponentially and retry.");
         }
 
-        EventBatchOutcome outcome = await events.ExecuteAsync(batch, caller, limitedNetwork, cancellationToken);
+        EventBatchOutcome outcome = await events.ExecuteAsync(batch, caller, networkKey, cancellationToken);
 
         return TypedResults.Json(
             new EventBatchAcceptedDto
@@ -617,8 +615,7 @@ public static class AttributionEndpointExtensions
     /// </summary>
     /// <param name="context">The request.</param>
     /// <param name="maxBytes">Largest body accepted, from configuration.</param>
-    /// <param name="network">Tenant and truncated network prefix of the caller, or <see langword="null"/> for an address that
-    /// has no network limits.</param>
+    /// <param name="network">Tenant and truncated network prefix of the caller.</param>
     /// <param name="limiters">Has the places for large bodies.</param>
     /// <param name="metrics">Instruments.</param>
     /// <param name="timeProvider">Clock.</param>
@@ -632,7 +629,7 @@ public static class AttributionEndpointExtensions
     private static async Task<(long Size, IResult? Refusal)> ReceiveAsync(
         HttpContext context,
         int maxBytes,
-        string? network,
+        string network,
         AttributionRateLimiters limiters,
         AttributionMetrics metrics,
         TimeProvider timeProvider,
@@ -678,16 +675,6 @@ public static class AttributionEndpointExtensions
 
         return (size, null);
     }
-
-    /// <summary>The partition key of the per-network SDK limits: the tenant and the caller's network.</summary>
-    /// <param name="caller">The authenticated SDK caller.</param>
-    /// <param name="context">The request.</param>
-    /// <returns>The tenant identifier and the caller's <c>/24</c> or <c>/48</c>, or <c>unknown</c>.</returns>
-    private static string CallerNetworkKey(SdkCaller caller, HttpContext context) =>
-        string.Concat(
-            caller.TenantId.ToString("N", CultureInfo.InvariantCulture),
-            "|",
-            KyberwareKeyCredentialReader.AddressPrefix(context.Connection.RemoteIpAddress) ?? "unknown");
 
     /// <summary>Validates the installation identifier every SDK call is keyed on.</summary>
     /// <param name="installId">The identifier as received.</param>
@@ -789,13 +776,10 @@ public static class AttributionEndpointExtensions
 
         // The network is charged first, as on resolve: install_id is the caller's choice, so the bucket below does not
         // bound a client that sends a new one with each call.
-        bool limitsNetwork = AttributionRateLimiters.LimitsNetworkOf(context.Connection.RemoteIpAddress);
-        string networkKey = CallerNetworkKey(caller, context);
+        string networkKey = limiters.KeyOf(caller.TenantId, context.Connection.RemoteIpAddress);
 
-        if (limitsNetwork)
+        using (RateLimitLease network = await limiters.AcquireLinkResolveFromNetworkAsync(networkKey, cancellationToken))
         {
-            using RateLimitLease network = await limiters.AcquireLinkResolveFromNetworkAsync(networkKey, cancellationToken);
-
             // Before the look-up and for each slug: a refusal only for the unknown ones would say which slugs exist.
             if (!network.IsAcquired || await limiters.IsSlugGuessingBlockedAsync(networkKey, cancellationToken))
             {
@@ -848,21 +832,13 @@ public static class AttributionEndpointExtensions
                 AttributionJsonContext.Default.ResolveResponseDto);
         }
 
-        OwnDomain? domain = await store.FindDomainAsync(caller.TenantId, reported.Host, cancellationToken);
-        AttributedLink? found = domain is null
-            ? null
-            : await store.FindLinkByHostAndSlugAsync(reported.Host, reported.Slug, cancellationToken);
+        (AttributedLink? link, bool mayTell) =
+            await FindLinkAsync(reported, caller.TenantId, networkKey, store, limiters, cancellationToken);
 
-        // Only a slug that names nothing is a guess. A link that expired has an audience, and a domain that is switched
-        // off gives the same answer for each slug. The budget is asked for once more, again for each slug.
-        if (limitsNetwork
-            && domain is { IsActive: true }
-            && !await limiters.MayTellAsync(networkKey, reported, exists: found is not null, cancellationToken))
+        if (!mayTell)
         {
             return RefuseNetwork(retryAfter: null);
         }
-
-        AttributedLink? link = found is { IsServable: true } && found.TenantId == caller.TenantId ? found : null;
 
         // A link the edge would answer 404 or 410 for - switched off, quarantined, not yet started,
         // expired - is answered exactly like one that does not exist. The operating system opens an
@@ -962,7 +938,7 @@ public static class AttributionEndpointExtensions
                 retryAfter ?? TimeSpan.FromMinutes(1),
                 string.Create(
                     CultureInfo.InvariantCulture,
-                    $"This network may resolve {limits.CurrentValue.LinkResolvePerNetworkPerMinute} direct opens per minute, and only a small part of them may have an unknown slug. Back off and retry."));
+                    $"This network may resolve {limits.CurrentValue.LinkResolvePerNetworkPerMinute * AttributionRateLimiters.NetworksOf(networkKey)} direct opens per minute, and only a small part of them may have an unknown slug. Back off and retry."));
         }
     }
 
@@ -1033,7 +1009,7 @@ public static class AttributionEndpointExtensions
             return AttributionProblem.Validation(pathError);
         }
 
-        string callerKey = CallerNetworkKey(caller, context);
+        string callerKey = limiters.KeyOf(caller.TenantId, context.Connection.RemoteIpAddress);
 
         using (RateLimitLease lease = await limiters.AcquireLoginHintAsync(callerKey, cancellationToken))
         {
@@ -1170,11 +1146,19 @@ public static class AttributionEndpointExtensions
                 return AttributionProblem.Validation("url is not a valid short link URL.");
             }
 
-            AttributedLink? link = await FindOwnedLinkByUrlAsync(
-                reported,
-                caller.TenantId,
-                store,
-                cancellationToken);
+            // Before the look-up and for each slug, as on resolve-link: a refusal only for the unknown ones would say which exist.
+            if (await limiters.IsSlugGuessingBlockedAsync(callerKey, cancellationToken))
+            {
+                return RefuseGuesses();
+            }
+
+            (AttributedLink? link, bool mayTell) =
+                await FindLinkAsync(reported, caller.TenantId, callerKey, store, limiters, cancellationToken);
+
+            if (!mayTell)
+            {
+                return RefuseGuesses();
+            }
 
             if (link is null)
             {
@@ -1217,23 +1201,47 @@ public static class AttributionEndpointExtensions
             new LoginHintResponseDto { Accepted = true, ExpiresAt = expiresAt },
             AttributionJsonContext.Default.LoginHintResponseDto,
             statusCode: StatusCodes.Status202Accepted);
+
+        IResult RefuseGuesses()
+        {
+            metrics.Rejected(AttributionMetrics.NetworkRateLimitedOutcome);
+
+            return AttributionProblem.RateLimited(
+                TimeSpan.FromMinutes(1),
+                "This network named too many short links that do not exist or are not active. Back off and retry.");
+        }
     }
 
     private static string TenantInstallKey(Guid tenantId, string installId) =>
         string.Concat(tenantId.ToString("N"), ":", installId);
 
-    private static async Task<AttributedLink?> FindOwnedLinkByUrlAsync(
+    /// <summary>Finds the short link of the tenant that a client names, and charges a slug that the client must not know.</summary>
+    /// <param name="reported">The host and the slug.</param>
+    /// <param name="tenantId">The tenant of the SDK key.</param>
+    /// <param name="networkKey">The caller network (<see cref="AttributionRateLimiters.KeyOf"/>).</param>
+    /// <param name="store">Has the domains and the links.</param>
+    /// <param name="limiters">Has the budget for unknown slugs.</param>
+    /// <param name="cancellationToken">Cancellation token.</param>
+    /// <returns>The link, or <see langword="null"/> when none is servable. When the budget is spent, the client must not see which.</returns>
+    /// <remarks>
+    /// A host that is no active domain of the tenant costs nothing: the answer is the same for each of its slugs.
+    /// </remarks>
+    private static async Task<(AttributedLink? Link, bool MayTell)> FindLinkAsync(
         ReportedLink reported,
         Guid tenantId,
+        string networkKey,
         IAttributionStore store,
+        AttributionRateLimiters limiters,
         CancellationToken cancellationToken)
     {
-        AttributedLink? link = await store.FindLinkByHostAndSlugAsync(
-            reported.Host,
-            reported.Slug,
-            cancellationToken);
+        OwnDomain? domain = await store.FindDomainAsync(tenantId, reported.Host, cancellationToken);
+        AttributedLink? found = domain is null
+            ? null
+            : await store.FindLinkByHostAndSlugAsync(reported.Host, reported.Slug, cancellationToken);
+        bool mayTell = domain is not { IsActive: true }
+            || await limiters.MayTellAsync(networkKey, reported, found, tenantId, cancellationToken);
 
-        return link is not null && link.TenantId == tenantId && link.IsServable ? link : null;
+        return (found?.IsKnownTo(tenantId) == true ? found : null, mayTell);
     }
 
     /// <summary>Whether the rule that matched a direct open is one that opens the app.</summary>

@@ -279,6 +279,31 @@ public sealed class SimulateLinkTraceTests
         }
     }
 
+    /// <summary>The value of the client is in the sentence of each rule that it fails, and a link can have 50 rules.</summary>
+    [Fact]
+    public void Trace_ALongValueOfTheClient_IsCutInTheSentence()
+    {
+        string value = new('X', 1_000);
+        RoutingRule[] rules =
+        [
+            Rule("country", new RuleCondition { Country = ["SK"] }),
+            Rule("region", new RuleCondition { Region = ["BA"] }),
+            Rule("language", new RuleCondition { Language = ["sk"] }),
+            Fallback(),
+        ];
+
+        Simulation simulation = Simulate(rules, new SimulateRequest { Country = value, Region = value, Language = value });
+
+        Assert.Equal(
+            [
+                $"The country of the client is {value[..64]} and the rule requires SK.",
+                $"The region of the client is {value[..64]} and the rule requires BA.",
+                $"The language of the client is {value[..64].ToLowerInvariant()} and the rule requires sk.",
+                null,
+            ],
+            simulation.Trace.Select(step => step.Detail));
+    }
+
     /// <summary>The edge node of this release does not apply such a rule, or it blocks without the condition. A person must see why.</summary>
     [Theory]
     [InlineData("ios", RoutingActionKind.Web, "not_matched", "weather",

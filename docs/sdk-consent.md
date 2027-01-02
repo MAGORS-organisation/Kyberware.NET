@@ -96,13 +96,17 @@ the SDK sends. A custom domain can have a stricter consent mode than its tenant.
 
 | Consent mode | Data of the SDK in the control plane |
 | :--- | :--- |
-| `off` | None in the database. The rate limits keep the installation ID and the network of the request, for one hour at most by default. |
+| `off` | None in the database. The rate limits keep the installation ID, the network of the request, and the unknown slugs, for one hour at most by default. |
 | `aggregate_only` (default) | The installation ID, the platform, the version of the app, the time of the first request, and the events. Also that there is no match, or which short link opened the app after a `link_open`. |
 | `full` | The same as in `aggregate_only`. With the attribution consent, also the match, the install referrer, and each login hint. A website has no install referrer: the control plane stores `dl_cid` and the UTM parameters of the address in its place. |
 
 **Login key:** a login hint has only a hash of the login key, for [about two days](../README.md#lifetime-of-the-data).
 The control plane compares the login key of `resolve()` with the login hints. It does not store this key, and also no
 hash of it. After a match, the click identifier connects the installation with each login hint of the same click.
+
+The login key is a secret of the account. Only your server makes it, as an HMAC with a secret key that is in no app and
+on no page. Your server gives it only to the person who is signed in. A plain hash of an e-mail address or of a user
+number is not sufficient, because each person can calculate it. The control plane cannot check this.
 
 **Probabilistic match:** in the consent mode `full`, the administrator can switch on a comparison with earlier clicks.
 The control plane then compares the network, the version of the operating system, and the language, but only with the

@@ -71,6 +71,12 @@ public sealed class AssociationFileMemoryTests
         Assert.All(answers, answer => Assert.Equal(expected, answer));
         Assert.Equal(expected, await node.GetAsync("one.example.test"));
         Assert.Equal(1, node.Store.Builds);
+
+        if (isShared)
+        {
+            _ = await node.Valkey.WaitForKeyAsync("one.example.test");
+        }
+
         Assert.Equal(isShared ? 1 : 0, node.Valkey.Entries.Keys.Count(key => key.Contains("one.example.test", StringComparison.Ordinal)));
         Assert.DoesNotContain(node.Logs, entry => entry.Message.Contains("MaximumPayloadBytes", StringComparison.Ordinal));
 
@@ -92,8 +98,7 @@ public sealed class AssociationFileMemoryTests
         string entry = $$"""{"json":"{{file.Json.Replace("\"", "\\u0022", StringComparison.Ordinal)}}","e_tag":"{{file.ETag.Replace("\"", "\\u0022", StringComparison.Ordinal)}}","content_type":"application/json"}""";
 
         _ = await node.GetAsync("one.example.test");
-        string stored = Encoding.UTF8.GetString(
-            node.Valkey.Entries.Single(stored => stored.Key.Contains("one.example.test", StringComparison.Ordinal)).Value);
+        string stored = Encoding.UTF8.GetString(node.Valkey.Entries[await node.Valkey.WaitForKeyAsync("one.example.test")]);
         Assert.Contains(entry, stored, StringComparison.Ordinal);
 
         // A second node reads this entry, and does not ask PostgreSQL.
@@ -147,10 +152,10 @@ public sealed class AssociationFileMemoryTests
         Assert.All(await Task.WhenAll(files), Assert.NotEmpty);
         Assert.Equal(
             TimeSpan.FromSeconds(node.Services.GetRequiredService<EdgeCacheOptions>().NegativeSeconds),
-            node.Valkey.Lifetimes.Single(entry => entry.Key.Contains("unknown.example.test", StringComparison.Ordinal)).Value);
+            node.Valkey.Lifetimes[await node.Valkey.WaitForKeyAsync("unknown.example.test")]);
         Assert.Equal(
             TimeSpan.FromMinutes(15),
-            node.Valkey.Lifetimes.Single(entry => entry.Key.Contains("0.example.test", StringComparison.Ordinal)).Value);
+            node.Valkey.Lifetimes[await node.Valkey.WaitForKeyAsync("0.example.test")]);
     }
 
     /// <summary>A file that the node cannot make is invisible from outside, so an operator can have an alert for this metric.</summary>
@@ -369,6 +374,20 @@ public sealed class AssociationFileMemoryTests
 
         internal ConcurrentDictionary<string, TimeSpan?> Lifetimes { get; } = new(StringComparer.Ordinal);
 
+        /// <summary>Gives the key of the only entry for a host. The node stores an entry after its answer, so the entry can come later.</summary>
+        internal async Task<string> WaitForKeyAsync(string host)
+        {
+            using CancellationTokenSource limit = CancellationTokenSource.CreateLinkedTokenSource(Ct);
+            limit.CancelAfter(TimeSpan.FromSeconds(60));
+
+            while (!Entries.Keys.Any(key => key.Contains(host, StringComparison.Ordinal)))
+            {
+                await Task.Delay(5, limit.Token);
+            }
+
+            return Entries.Keys.Single(key => key.Contains(host, StringComparison.Ordinal));
+        }
+
         public byte[]? Get(string key) => Entries.GetValueOrDefault(key);
 
         public Task<byte[]?> GetAsync(string key, CancellationToken token = default) => Task.FromResult(Get(key));
@@ -390,8 +409,9 @@ public sealed class AssociationFileMemoryTests
 
         public void Set(string key, byte[] value, DistributedCacheEntryOptions options)
         {
-            Entries[key] = value;
+            // A test waits for the entry, so the entry comes last.
             Lifetimes[key] = options.AbsoluteExpirationRelativeToNow;
+            Entries[key] = value;
         }
 
         public Task SetAsync(string key, byte[] value, DistributedCacheEntryOptions options, CancellationToken token = default)

@@ -74,6 +74,10 @@ internal static class StatsNotices
     public const string BelongToClicks =
         "Installs and values belong to the clicks of this period: an install whose click came earlier is counted in that earlier period.";
 
+    /// <summary>The server left amounts out of a row.</summary>
+    public const string MissingAmounts =
+        "Some rows do not have all their values: the server gives at most 200 currencies for one row, the real ones first.";
+
     /// <summary>The key may not read the links of a breakdown by link.</summary>
     public const string LinkIdsForbidden = "The rows show link ids, because this key may not read links.";
 

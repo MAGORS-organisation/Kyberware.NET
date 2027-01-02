@@ -128,6 +128,7 @@ public sealed class DomainVerifyTests
             [
                 .. RecordBlock,
                 "· Publish the record above, then run `kyberware domains verify go.example.com` again.",
+                "· Until it is verified, another workspace can take go.example.com with a DNS record of its own, also while the domain is on.",
                 .. AllOkChecklist(),
                 Passed,
             ],

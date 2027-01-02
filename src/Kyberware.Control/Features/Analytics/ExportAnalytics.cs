@@ -2,6 +2,7 @@ using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
 using Kyberware.Analytics.Postgres;
 using Kyberware.Control.Features.Shared;
+using Kyberware.Control.Identity;
 using Kyberware.Domain.Analytics;
 using Kyberware.Domain.Ports;
 
@@ -21,9 +22,9 @@ namespace Kyberware.Control.Features.Analytics;
 /// store decides what a tenant may see, and an exporter must never become a second way to ask.
 /// </para>
 /// <para>
-/// The response is streamed. A two year daily breakdown by link is a large file, and buffering it
-/// to produce a <c>Content-Length</c> would trade the memory of the whole report for a header
-/// nobody needs.
+/// The rows of the report are in memory, because a client that reads slowly must not hold a database connection. The file
+/// is not: the exporter writes it to the response in parts. A tenant can have one export at a time, and a replica some of them
+/// (<see cref="AnalyticsGate"/>). <see cref="ExportAnswer"/> ends an export whose client is too slow.
 /// </para>
 /// </remarks>
 public static class ExportAnalytics
@@ -36,6 +37,9 @@ public static class ExportAnalytics
 
     /// <summary>Report name of the attribution quality export.</summary>
     public const string AttributionQualityReport = "attribution_quality";
+
+    /// <summary>The longest time for the file of one export.</summary>
+    internal static readonly TimeSpan MaxDuration = TimeSpan.FromMinutes(15);
 
     /// <summary>Every report name this endpoint can export.</summary>
     public static IReadOnlyList<string> Reports { get; } =
@@ -56,6 +60,8 @@ public static class ExportAnalytics
     /// <param name="limit">The most rows of a breakdown.</param>
     /// <param name="context">The request.</param>
     /// <param name="store">The analytics store.</param>
+    /// <param name="gate">Limits how many reports and exports run at the same time.</param>
+    /// <param name="credentials">Says if the credential of the request is still valid.</param>
     /// <param name="exporters">Every registered exporter.</param>
     /// <param name="timeProvider">Clock.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
@@ -70,11 +76,15 @@ public static class ExportAnalytics
         [FromQuery(Name = "limit"), Range(1, AnalyticsLimits.MaxExportRows)] int? limit,
         HttpContext context,
         IClickAnalyticsStore store,
+        AnalyticsGate gate,
+        LiveCredential credentials,
         IEnumerable<IAnalyticsExporter> exporters,
         TimeProvider timeProvider,
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(store);
+        ArgumentNullException.ThrowIfNull(gate);
+        ArgumentNullException.ThrowIfNull(credentials);
         ArgumentNullException.ThrowIfNull(exporters);
         ArgumentNullException.ThrowIfNull(timeProvider);
 
@@ -156,6 +166,22 @@ public static class ExportAnalytics
             return problem!;
         }
 
+        IDisposable? place = await gate.EnterExportAsync(query.TenantId, cancellationToken);
+
+        if (place is null)
+        {
+            return AnalyticsGate.TooManyExports();
+        }
+
+        context.Response.RegisterForDispose(place);
+
+        using IDisposable? queryPlace = await gate.EnterReportAsync(query.TenantId, cancellationToken);
+
+        if (queryPlace is null)
+        {
+            return AnalyticsGate.TooManyReports();
+        }
+
         // The report is materialised before the response starts, so a query failure is still a
         // problem document rather than a truncated file with a 200 already on the wire.
         IReadOnlyList<TimeSeriesPoint> points = [];
@@ -182,16 +208,18 @@ public static class ExportAnalytics
             CultureInfo.InvariantCulture,
             $"kyberware-{requested.Replace('_', '-')}-{query.From:yyyyMMdd}-{query.To:yyyyMMdd}.{exporter.FileExtension}");
 
-        return TypedResults.Stream(
-            stream => WriteAsync(
-                exporter,
-                stream,
-                requested,
-                resolvedDimension,
-                points,
-                rows,
-                matchTypes,
-                cancellationToken),
+        return ExportAnswer.Create(
+            context,
+            place,
+            MaxDuration,
+            credentials,
+            timeProvider,
+            async (stream, check, token) =>
+            {
+                // The query took some time.
+                await check(token);
+                await WriteAsync(exporter, stream, requested, resolvedDimension, points, rows, matchTypes, token);
+            },
             exporter.ContentType,
             fileName);
     }

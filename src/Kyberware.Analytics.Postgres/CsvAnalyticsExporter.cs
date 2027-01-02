@@ -69,7 +69,7 @@ public sealed class CsvAnalyticsExporter : IAnalyticsExporter
 
         await using StreamWriter writer = CreateWriter(destination);
 
-        await WriteLineAsync(writer, ["dimension", "key", "clicks", "installs", "values"], ct);
+        await WriteLineAsync(writer, ["dimension", "key", "clicks", "installs", "values", "values_truncated"], ct);
 
         foreach (BreakdownRow row in rows)
         {
@@ -81,6 +81,7 @@ public sealed class CsvAnalyticsExporter : IAnalyticsExporter
                     Number(row.Clicks),
                     Number(row.Installs),
                     NeutralizeFormula(CurrencyAmount.ToText(row.Values)),
+                    row.ValuesTruncated is true ? "true" : string.Empty,
                 ],
                 ct);
         }

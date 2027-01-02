@@ -64,15 +64,27 @@ public static partial class EdgeLog
         Message = "User agent claimed to be {Crawler} but reverse DNS did not confirm it; treating {NetworkPrefix} as an ordinary client.")]
     public static partial void SpoofedBot(ILogger logger, string crawler, string networkPrefix);
 
-    /// <summary>Logs that a network prefix entered the enumeration shadow ban.</summary>
+    /// <summary>Logs that an address entered the enumeration shadow ban. The log never has the address itself.</summary>
     /// <param name="logger">The logger.</param>
-    /// <param name="networkPrefix">The banned /24 or /48 network prefix.</param>
+    /// <param name="networkPrefix">The /24 or /48 network prefix of the address.</param>
+    /// <param name="host">Normalized host that the ban is for.</param>
     /// <param name="minutes">Ban duration in minutes.</param>
     [LoggerMessage(
         EventId = 1004,
         Level = LogLevel.Warning,
-        Message = "Network prefix {NetworkPrefix} exhausted its 404 budget and is shadow banned for {Minutes} minutes.")]
-    public static partial void ShadowBanned(ILogger logger, string networkPrefix, int minutes);
+        Message = "An address in {NetworkPrefix} exhausted its 404 budget on {Host} and is shadow banned there for {Minutes} minutes.")]
+    public static partial void ShadowBanned(ILogger logger, string networkPrefix, string host, int minutes);
+
+    /// <summary>Logs that a whole network entered the shadow ban, because its addresses together used up its budget.</summary>
+    /// <param name="logger">The logger.</param>
+    /// <param name="networkPrefix">The banned /24 or /48 network prefix.</param>
+    /// <param name="host">Normalized host that the ban is for.</param>
+    /// <param name="minutes">Ban duration in minutes.</param>
+    [LoggerMessage(
+        EventId = 1018,
+        Level = LogLevel.Warning,
+        Message = "The addresses in {NetworkPrefix} together exhausted the 404 budget of their network on {Host}, and the whole network is shadow banned there for {Minutes} minutes.")]
+    public static partial void NetworkShadowBanned(ILogger logger, string networkPrefix, string host, int minutes);
 
     /// <summary>Logs a successful load of the geographic database.</summary>
     /// <param name="logger">The logger.</param>

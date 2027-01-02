@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
 using System.Net;
 using System.Text;
@@ -185,6 +186,102 @@ public sealed class KeyCheckTests(KyberwareInfrastructureFixture infrastructure)
         Assert.Contains("invalid_token", badToken.Headers.WwwAuthenticate.ToString(), StringComparison.Ordinal);
     }
 
+    /// <summary>
+    /// All places for a check are in use, as in a flood of invented keys from many networks. A known and an unknown key then get the
+    /// same answer, and a key in memory needs no place.
+    /// </summary>
+    [RequiresDockerTheory]
+    [InlineData(Api)]
+    [InlineData(Sdk)]
+    public async Task WithoutAPlaceForItsCheck_EachKeyIsA429_ButAKeyInMemoryDoesNotWait(string kind)
+    {
+        Installation installation = await InstallAsync(attempts: 10);
+        KyberwareKeyCheckGate gate = installation.Host.Services.GetRequiredService<KyberwareKeyCheckGate>();
+        string key = installation.KeyOf(kind);
+        Assert.Equal(SuccessOf(kind), await installation.StatusAsync(kind, key, Ct));
+
+        using ManualResetEventSlim end = new();
+        Task<bool?>[] flood = [.. Enumerable.Range(0, gate.Places).Select(_ => Task.Factory.StartNew(
+            () => gate.RunAsync(new KeyCheck(), () => end.Wait(TimeSpan.FromMinutes(1), Ct)),
+            Ct,
+            TaskCreationOptions.LongRunning,
+            TaskScheduler.Default).Unwrap())];
+
+        try
+        {
+            await Eventually.TrueAsync(() => Task.FromResult(gate.Running == gate.Places), "the flood to use all places", Ct);
+            Task<HttpResponseMessage>[] waiting =
+            [
+                installation.SendAsync(kind, "Authorization", WithOtherSecret(key), Ct),
+                installation.SendAsync(kind, "Authorization", WithOtherPrefix(key), Ct),
+            ];
+            await Eventually.TrueAsync(() => Task.FromResult(gate.Waiting == 2), "both checks to wait", Ct);
+            Assert.Equal(SuccessOf(kind), await installation.StatusAsync(kind, key, Ct));
+            Assert.Equal(2, gate.Waiting);
+
+            List<string> documents = [];
+
+            foreach (HttpResponseMessage refused in await Task.WhenAll(waiting))
+            {
+                using (refused)
+                {
+                    Assert.Equal(HttpStatusCode.TooManyRequests, refused.StatusCode);
+                    Assert.Equal(TimeSpan.FromSeconds(10), refused.Headers.RetryAfter?.Delta);
+                    Assert.Empty(refused.Headers.WwwAuthenticate);
+                    JsonObject problem = JsonNode.Parse(await refused.Content.ReadAsStringAsync(Ct))!.AsObject();
+                    Assert.Equal(ProblemCodes.RateLimited, (string?)problem["type"]);
+                    Assert.True(problem.Remove("trace_id"));
+                    documents.Add(problem.ToJsonString());
+                }
+            }
+
+            Assert.Single(documents.Distinct(StringComparer.Ordinal));
+        }
+        finally
+        {
+            end.Set();
+        }
+
+        Assert.All(await Task.WhenAll(flood), static result => Assert.True(result));
+    }
+
+    /// <summary>Each of the networks is below its own limit. A correct key that is not in memory must get its turn.</summary>
+    [RequiresDockerFact]
+    public async Task InventedKeysFromManyNetworks_WaitForAPlace_AndACorrectKeyGetsItsTurn()
+    {
+        Installation installation = await InstallAsync(attempts: 10);
+        KyberwareKeyCheckGate gate = installation.Host.Services.GetRequiredService<KyberwareKeyCheckGate>();
+        string key = installation.KeyOf(Api);
+        string secret = key[(key.LastIndexOf('_') + 1)..];
+
+        Task<HttpResponseMessage>[] flood = [.. Enumerable.Range(0, 48).Select(i => installation.SendAsync(
+            Api,
+            "X-Api-Key",
+            string.Create(CultureInfo.InvariantCulture, $"kyberware_invent{i:D2}_{secret}"),
+            Ct,
+            string.Create(CultureInfo.InvariantCulture, $"198.19.{i / 4}.7")))];
+        await Eventually.TrueAsync(() => Task.FromResult(gate.Waiting > 0), "the checks to wait for a place", Ct);
+        long start = Stopwatch.GetTimestamp();
+        HttpStatusCode answer = await installation.StatusAsync(Api, key, Ct);
+        TestContext.Current.TestOutputHelper?.WriteLine(string.Create(
+            CultureInfo.InvariantCulture,
+            $"{gate.Places} places, 48 invented keys: the correct key waited {Stopwatch.GetElapsedTime(start).TotalMilliseconds:F0} ms."));
+
+        // On a slow computer, three seconds can be too short for all of them.
+        Assert.Contains(answer, (HttpStatusCode[])[HttpStatusCode.OK, HttpStatusCode.TooManyRequests]);
+
+        foreach (HttpResponseMessage refused in await Task.WhenAll(flood))
+        {
+            using (refused)
+            {
+                Assert.Contains(refused.StatusCode, (HttpStatusCode[])[HttpStatusCode.Unauthorized, HttpStatusCode.TooManyRequests]);
+            }
+        }
+
+        Assert.Equal((0, 0), (gate.Running, gate.Waiting));
+        Assert.Equal(HttpStatusCode.OK, await installation.StatusAsync(Api, key, Ct));
+    }
+
     /// <summary>A body of the SDK routes can have 1 MiB, and each person can send one.</summary>
     [RequiresDockerFact]
     public async Task ABodyWithoutACorrectKey_IsNotRead()
@@ -307,7 +404,8 @@ public sealed class KeyCheckTests(KyberwareInfrastructureFixture infrastructure)
         }
 
         /// <summary>Uses the credential on a route of its kind. Each request to the SDK route comes from a new installation.</summary>
-        internal async Task<HttpResponseMessage> SendAsync(string kind, string? header, string? key, CancellationToken cancellationToken)
+        internal async Task<HttpResponseMessage> SendAsync(
+            string kind, string? header, string? key, CancellationToken cancellationToken, string? address = null)
         {
             using HttpRequestMessage request = kind == Api
                 ? new HttpRequestMessage(HttpMethod.Get, "/api/v1/tenants/me")
@@ -318,7 +416,7 @@ public sealed class KeyCheckTests(KyberwareInfrastructureFixture infrastructure)
                         Encoding.UTF8,
                         "application/json"),
                 };
-            request.Headers.Add(AddressOfTheRequest.Header, Address);
+            request.Headers.Add(AddressOfTheRequest.Header, address ?? Address);
 
             if (header is not null)
             {

@@ -1,3 +1,5 @@
+using System.Collections.ObjectModel;
+using System.Net;
 using System.Threading.RateLimiting;
 
 using Kyberware.Control.Features.Attribution;
@@ -5,6 +7,7 @@ using Kyberware.Persistence.Fast.Caching;
 using Kyberware.UnitTests.Crypto;
 using Kyberware.UnitTests.Persistence;
 
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Options;
 
@@ -26,6 +29,11 @@ public sealed class SdkNetworkRateLimitTests
 {
     private const string NetworkA = "tenant-1|203.0.113.0/24";
     private const string NetworkB = "tenant-1|198.51.100.0/24";
+
+    private static readonly Guid Tenant = Guid.Parse("11111111-1111-1111-1111-111111111111");
+    private static readonly Guid OtherTenant = Guid.Parse("99999999-9999-9999-9999-999999999999");
+    private static readonly AttributedLink Campaign =
+        new(77, Tenant, DeeplinkPath: null, Campaign: null, Title: null, ReadOnlyDictionary<string, string>.Empty);
 
     [Fact]
     public async Task Resolve_FromOneNetwork_IsRefusedOnceItsBudgetIsSpent_WhateverTheInstallIds()
@@ -57,14 +65,14 @@ public sealed class SdkNetworkRateLimitTests
         for (int i = 0; i < 3; i++)
         {
             // A slug that exists costs nothing.
-            Assert.True(await limiters.MayTellAsync(NetworkA, Link("campaign"), exists: true, Ct));
+            Assert.True(await limiters.MayTellAsync(NetworkA, Link("campaign"), Campaign, Tenant, Ct));
             Assert.False(await limiters.IsSlugGuessingBlockedAsync(NetworkA, Ct));
-            Assert.True(await limiters.MayTellAsync(NetworkA, Link($"guess-{i}"), exists: false, Ct));
+            Assert.True(await limiters.MayTellAsync(NetworkA, Link($"guess-{i}"), found: null, Tenant, Ct));
         }
 
         // A call that passed the check before the others were charged gets no answer either, whether its slug exists or not.
-        Assert.False(await limiters.MayTellAsync(NetworkA, Link("guess-3"), exists: false, Ct));
-        Assert.False(await limiters.MayTellAsync(NetworkA, Link("campaign"), exists: true, Ct));
+        Assert.False(await limiters.MayTellAsync(NetworkA, Link("guess-3"), found: null, Tenant, Ct));
+        Assert.False(await limiters.MayTellAsync(NetworkA, Link("campaign"), Campaign, Tenant, Ct));
         Assert.True(await limiters.IsSlugGuessingBlockedAsync(NetworkA, Ct));
         Assert.False(await limiters.IsSlugGuessingBlockedAsync(NetworkB, Ct));
 
@@ -86,8 +94,8 @@ public sealed class SdkNetworkRateLimitTests
             using RateLimitLease lease = await limiters.AcquireLinkResolveFromNetworkAsync(NetworkA, Ct);
             Assert.True(lease.IsAcquired);
             Assert.False(await limiters.IsSlugGuessingBlockedAsync(NetworkA, Ct));
-            Assert.True(await limiters.MayTellAsync(NetworkA, Link($"guess-{i}"), exists: false, Ct));
-            Assert.True(await limiters.MayTellAsync(NetworkA, Link("campaign"), exists: true, Ct));
+            Assert.True(await limiters.MayTellAsync(NetworkA, Link($"guess-{i}"), found: null, Tenant, Ct));
+            Assert.True(await limiters.MayTellAsync(NetworkA, Link("campaign"), Campaign, Tenant, Ct));
         }
     }
 
@@ -104,19 +112,179 @@ public sealed class SdkNetworkRateLimitTests
 
         for (int i = 0; i < 100; i++)
         {
-            Assert.True(await limiters.MayTellAsync(NetworkA, Link("deleted"), exists: false, Ct));
-            Assert.True(await limiters.MayTellAsync(NetworkB, Link("deleted"), exists: false, Ct));
+            Assert.True(await limiters.MayTellAsync(NetworkA, Link("deleted"), found: null, Tenant, Ct));
+            Assert.True(await limiters.MayTellAsync(NetworkB, Link("deleted"), found: null, Tenant, Ct));
         }
 
         // The same slug on another domain is another short link.
         Assert.False(await limiters.IsSlugGuessingBlockedAsync(NetworkA, Ct));
-        Assert.True(await limiters.MayTellAsync(NetworkA, new ReportedLink("other.example.com", "deleted"), exists: false, Ct));
+        Assert.True(await limiters.MayTellAsync(NetworkA, new ReportedLink("other.example.com", "deleted"), found: null, Tenant, Ct));
         Assert.True(await limiters.IsSlugGuessingBlockedAsync(NetworkA, Ct));
         Assert.False(await limiters.IsSlugGuessingBlockedAsync(NetworkB, Ct));
 
         // After that, the network learns nothing, also about a slug that it paid for.
-        Assert.False(await limiters.MayTellAsync(NetworkA, Link("deleted"), exists: false, Ct));
+        Assert.False(await limiters.MayTellAsync(NetworkA, Link("deleted"), found: null, Tenant, Ct));
     }
+
+    /// <summary>
+    /// The answer about these links is the one about a slug that does not exist. If they cost nothing, the rest of the budget would
+    /// tell that they exist.
+    /// </summary>
+    [Theory]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    [InlineData(true, true)]
+    public async Task ALinkThatTheClientMustNotKnow_IsChargedLikeASlugWithoutALink(bool ofAnotherTenant, bool withValkey)
+    {
+        using var limiters = Limiters(new AttributionRateLimitOptions { LinkResolvePerNetworkPerMinute = 60 }, withValkey);
+        AttributedLink hidden = ofAnotherTenant ? Campaign with { TenantId = OtherTenant } : Campaign with { IsServable = false };
+
+        Assert.True(await limiters.MayTellAsync(NetworkA, Link("hidden"), hidden, Tenant, Ct));
+        Assert.True(await limiters.MayTellAsync(NetworkA, Link("hidden"), hidden, Tenant, Ct));
+        Assert.False(await limiters.IsSlugGuessingBlockedAsync(NetworkA, Ct));
+
+        Assert.True(await limiters.MayTellAsync(NetworkA, Link("guess"), found: null, Tenant, Ct));
+        Assert.True(await limiters.IsSlugGuessingBlockedAsync(NetworkA, Ct));
+    }
+
+    [Theory]
+    [InlineData("8.8.8.8", "8.8.8.0/24")]
+    [InlineData("::ffff:8.8.8.8", "8.8.8.0/24")]
+    [InlineData("2606:4700:4700::1111", "260647004700::/48")]
+    [InlineData(null, "unknown")]
+    [InlineData("10.1.2.3", "private")]
+    [InlineData("172.28.0.5", "private")]
+    [InlineData("192.168.1.10", "private")]
+    [InlineData("100.64.0.1", "private")]
+    [InlineData("127.0.0.1", "private")]
+    [InlineData("::1", "private")]
+    [InlineData("fd00::5", "private")]
+    [InlineData("fe80::1", "private")]
+    [InlineData("::ffff:10.1.2.3", "private")]
+    public void TheCallersWithoutAPublicAddress_AreOneNetworkOfTheirTenant(string? address, string network)
+    {
+        using var limiters = Limiters(new AttributionRateLimitOptions());
+
+        Assert.Equal("11111111111111111111111111111111|" + network, limiters.KeyOf(Tenant, address is null ? null : IPAddress.Parse(address)));
+    }
+
+    /// <summary>
+    /// The address does not tell these clients apart, so their key holds all users of an app. With the limits of one network, one of
+    /// them could close the routes for all others with some requests.
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task TheCallersWithoutAPublicAddress_ShareTwentyTimesTheLimitsOfOneNetwork(bool withValkey)
+    {
+        // For one network: 3 calls of resolve, 60 calls of resolve-link, 2 unknown slugs, and 250 events.
+        using var limiters = Limiters(
+            new AttributionRateLimitOptions { ResolvePerNetworkPerMinute = 3, LinkResolvePerNetworkPerMinute = 60, EventsPerNetworkPerMinute = 250 },
+            withValkey);
+
+        Assert.Equal((3, 60, 2, 2), await CountAsync("8.8.8.8"));
+        Assert.Equal((60, 1200, 40, 50), await CountAsync("172.28.0.1", "10.0.0.1", "192.168.1.10", "fd00::5"));
+
+        async Task<(int Resolves, int LinkResolves, int Slugs, int Batches)> CountAsync(params string[] addresses)
+        {
+            string[] keys = [.. addresses.Select(address => limiters.KeyOf(Tenant, IPAddress.Parse(address)))];
+
+            return (
+                await AnswersAsync(async (key, _) => IsAcquired(await limiters.AcquireResolveFromNetworkAsync(key, Ct))),
+                await AnswersAsync(async (key, _) => IsAcquired(await limiters.AcquireLinkResolveFromNetworkAsync(key, Ct))),
+                await AnswersAsync((key, i) => limiters.MayTellAsync(key, Link($"guess-{i}"), found: null, Tenant, Ct).AsTask()),
+                await AnswersAsync(async (key, _) => IsAcquired(await limiters.AcquireEventsFromNetworkAsync(key, 100, Ct))));
+
+            async Task<int> AnswersAsync(Func<string, int, Task<bool>> ask)
+            {
+                int count = 0;
+
+                while (count < 2_000 && await ask(keys[count % keys.Length], count))
+                {
+                    count++;
+                }
+
+                return count;
+            }
+        }
+
+        static bool IsAcquired(RateLimitLease lease)
+        {
+            using (lease)
+            {
+                return lease.IsAcquired;
+            }
+        }
+    }
+
+    /// <summary>The operator must hear that all clients share one limit, but not with each request.</summary>
+    [Fact]
+    public void AnAddressThatIsNotPublic_CausesOneWarning()
+    {
+        CapturingLogger log = new();
+        using var limiters = new AttributionRateLimiters(Options.Create(new AttributionRateLimitOptions()), logger: log);
+
+        _ = limiters.KeyOf(Tenant, IPAddress.Parse("8.8.8.8"));
+        _ = limiters.KeyOf(Tenant, address: null);
+        Assert.Empty(log.Lines);
+
+        _ = limiters.KeyOf(Tenant, IPAddress.Parse("172.28.0.1"));
+        _ = limiters.KeyOf(OtherTenant, IPAddress.Parse("10.0.0.1"));
+
+        (LogLevel level, int id, string text) = Assert.Single(log.Lines);
+        Assert.Equal(5304, id);
+        Assert.Equal(LogLevel.Warning, level);
+        Assert.All(
+            ["20 times", "X-Forwarded-For", "Kyberware:Control:Network", "UseForwardedHeaders", "KnownNetworks", "KnownProxies", "ForwardLimit"],
+            setting => Assert.Contains(setting, text, StringComparison.Ordinal));
+        Assert.DoesNotContain("172.28", text, StringComparison.Ordinal);
+    }
+
+    /// <summary>One network must not keep all places of a replica, and the clients without a public address must not either.</summary>
+    [Theory]
+    [InlineData("8.8.8.8", "8.8.8.9", 4)]
+    [InlineData("10.0.0.1", "192.168.7.7", 8)]
+    public void LargeBodies_OfOneKey_GetOnlySomeOfThePlaces(string address, string sameKey, int count)
+    {
+        using var limiters = Limiters(new AttributionRateLimitOptions());
+
+        RateLimitLease[] places = [.. Enumerable.Range(0, count).SelectMany(_ => Take(Tenant, address))];
+        Assert.Equal(2 * count, places.Length);
+        Assert.All(places, static place => Assert.True(place.IsAcquired));
+        Assert.False(Take(Tenant, sameKey)[0].IsAcquired);
+        Assert.All(Take(OtherTenant, address), static place => Assert.True(place.IsAcquired));
+        Assert.All(Take(Tenant, "1.1.1.1"), static place => Assert.True(place.IsAcquired));
+
+        foreach (RateLimitLease place in places)
+        {
+            place.Dispose();
+        }
+
+        Assert.All(Take(Tenant, sameKey), static place => Assert.True(place.IsAcquired));
+
+        RateLimitLease[] Take(Guid tenant, string from)
+        {
+            List<RateLimitLease> taken = [];
+
+            foreach (RateLimitLease place in limiters.AcquireLargeBody(limiters.KeyOf(tenant, IPAddress.Parse(from))))
+            {
+                taken.Add(place);
+
+                if (!place.IsAcquired)
+                {
+                    break;
+                }
+            }
+
+            return [.. taken];
+        }
+    }
+
+    /// <summary>Two tenants whose clients have no public address must not keep the places that the clients of other tenants need.</summary>
+    [Fact]
+    public void LargeBodies_OfTwoTenantsWithoutAPublicAddress_LeaveHalfOfThePlaces() => Assert.Equal(
+        AttributionRateLimiters.LargeBodies / 2, 2 * AttributionRateLimiters.LargeBodiesWithoutAPublicAddress);
 
     /// <summary>
     /// The answers of Valkey come after all of these calls started. If the question and the charge were two steps, each call
@@ -131,8 +299,8 @@ public sealed class SdkNetworkRateLimitTests
 
         Task<bool>[] calls =
         [
-            .. Enumerable.Range(0, 3).Select(i => limiters.MayTellAsync(NetworkA, Link($"guess-{i}"), exists: false, Ct).AsTask()),
-            limiters.MayTellAsync(NetworkA, Link("campaign"), exists: true, Ct).AsTask(),
+            .. Enumerable.Range(0, 3).Select(i => limiters.MayTellAsync(NetworkA, Link($"guess-{i}"), found: null, Tenant, Ct).AsTask()),
+            limiters.MayTellAsync(NetworkA, Link("campaign"), Campaign, Tenant, Ct).AsTask(),
         ];
         valkey.Hold.SetResult();
         bool[] answers = await Task.WhenAll(calls);
@@ -255,4 +423,17 @@ public sealed class SdkNetworkRateLimitTests
                 new CryptoTestClock(new DateTimeOffset(2026, 9, 1, 12, 0, 0, TimeSpan.Zero)),
                 NullLogger<ValkeyRateLimitStore>.Instance,
                 redis));
+
+    private sealed class CapturingLogger : ILogger<AttributionRateLimiters>
+    {
+        internal List<(LogLevel Level, int Id, string Text)> Lines { get; } = [];
+
+        public IDisposable? BeginScope<TState>(TState state)
+            where TState : notnull => null;
+
+        public bool IsEnabled(LogLevel logLevel) => true;
+
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter) =>
+            Lines.Add((logLevel, eventId.Id, formatter(state, exception)));
+    }
 }

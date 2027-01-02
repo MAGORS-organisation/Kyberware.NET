@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using Kyberware.Domain.Primitives;
 using Xunit;
 
@@ -28,11 +29,57 @@ public sealed class HostNormalizerTests
         Assert.Equal(expected, normalized);
     }
 
-    [Fact]
-    public void TryNormalize_StripsOnlyASingleLeadingWwwLabel()
+    [Theory]
+    [InlineData("www.www.example.com", "example.com")]
+    [InlineData("www.WWW.www.www.example.com", "example.com")]
+    [InlineData("www.www", "www")]
+    [InlineData("wwww.example.com", "wwww.example.com")]
+    [InlineData("example.www.com", "example.www.com")]
+    [InlineData("example.com\u3002", "example.com")]
+    public void TryNormalize_ANormalizedHost_StaysTheSame(string input, string expected)
     {
-        Assert.True(HostNormalizer.TryNormalize("www.www.example.com", out string normalized));
-        Assert.Equal("www.example.com", normalized);
+        Assert.True(HostNormalizer.TryNormalize(input, out string once));
+        Assert.True(HostNormalizer.TryNormalize(once, out string twice));
+
+        Assert.Equal(expected, once);
+        Assert.Equal(expected, twice);
+    }
+
+    [Theory]
+    [InlineData("", "")]
+    [InlineData("https://user@", ":8443/path")]
+    public void TryNormalize_ATextThatIsMuchTooLong_IsRefusedBeforeTheConversion(string before, string after)
+    {
+        // Each character is different, so a conversion of this text would take some seconds.
+        string letters = string.Concat(Enumerable.Range(0x4E00, 20_000).Select(static letter => (char)letter));
+        string host = before + string.Concat(Enumerable.Repeat(letters, 15)) + after;
+        long allocated = GC.GetAllocatedBytesForCurrentThread();
+        long started = Stopwatch.GetTimestamp();
+
+        Assert.False(HostNormalizer.TryNormalize(host, out _));
+
+        Assert.InRange(GC.GetAllocatedBytesForCurrentThread() - allocated, 0, 10_000);
+        Assert.InRange(Stopwatch.GetElapsedTime(started), TimeSpan.Zero, TimeSpan.FromSeconds(1));
+    }
+
+    [Fact]
+    public void TryNormalize_ALongSchemeOrPath_DoesNotCountForTheLength()
+    {
+        string path = new('a', 100_000);
+
+        Assert.True(HostNormalizer.TryNormalize($"https://{path}@example.com/{path}", out string normalized));
+        Assert.Equal("example.com", normalized);
+    }
+
+    [Fact]
+    public void TryNormalize_TheLongestNameWithOtherLetters_IsAccepted()
+    {
+        // 55 characters of two UTF-16 code units each: "xn--" and 59 letters or digits, 63 in all.
+        string label = string.Concat(Enumerable.Repeat("\U00020000", 55));
+        string host = string.Join('.', Enumerable.Repeat(label, 3)) + ".example";
+
+        Assert.True(HostNormalizer.TryNormalize(host, out string normalized), host);
+        Assert.InRange(normalized.Length, 180, HostNormalizer.MaxLength);
     }
 
     [Fact]

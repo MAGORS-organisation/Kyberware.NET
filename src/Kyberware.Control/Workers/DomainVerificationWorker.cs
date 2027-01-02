@@ -60,7 +60,7 @@ public sealed partial class DomainVerificationWorker : LeaderElectedBackgroundSe
     /// <summary>Job name, used as the advisory lock key and the metric tag.</summary>
     public const string Job = "kyberware.worker.domain-verification";
 
-    /// <summary>Issue code the verification service raises when a host does not resolve.</summary>
+    /// <summary>Issue code the verification service raises when a host does not resolve to a public address.</summary>
     private const string DnsUnresolvedCode = "dns.unresolved";
 
     private readonly IServiceScopeFactory _scopes;
@@ -194,18 +194,22 @@ public sealed partial class DomainVerificationWorker : LeaderElectedBackgroundSe
         {
             takeoverRisk = options.ReportUnresolvableAsTakeoverRisk && LooksLikeTakeover(servedBefore, run.Response);
 
-            if (takeoverRisk)
-            {
-                LogTakeoverRisk(_logger, domain.Host, domain.LastVerifiedAt);
-            }
-
             failure = FailureEvent(domain, run.Response, takeoverRisk, Clock.GetUtcNow());
         }
 
         // The checks above made the outbound requests; what they found is recorded together
         // with the event that announces a failure.
-        await scope.ServiceProvider.GetRequiredService<DomainRepository>()
-            .RecordVerificationRunAsync(domain.Id, run.Runs, failure, cancellationToken);
+        if (!await scope.ServiceProvider.GetRequiredService<DomainRepository>()
+            .RecordVerificationRunAsync(domain.Id, domain.Host, run.Runs, failure, cancellationToken))
+        {
+            // The owner of the host took it during the checks, so the results are not about this domain anymore.
+            return (Ok: true, TakeoverRisk: false);
+        }
+
+        if (takeoverRisk)
+        {
+            LogTakeoverRisk(_logger, domain.Host, domain.LastVerifiedAt);
+        }
 
         return (run.Response.Ok, takeoverRisk);
     }
@@ -231,7 +235,7 @@ public sealed partial class DomainVerificationWorker : LeaderElectedBackgroundSe
     /// <param name="servedBefore">Whether the host was being served when it was last checked
     /// (<see cref="WasServed"/>, read before this pass recorded anything).</param>
     /// <param name="response">What this pass found.</param>
-    /// <returns><see langword="true"/> when a previously verified host has stopped resolving.</returns>
+    /// <returns><see langword="true"/> when a previously verified host has no public address anymore.</returns>
     /// <remarks>
     /// The two conditions together are what make this a signal rather than noise. A host that has
     /// never resolved is a customer who has not finished setting up their DNS; a host that resolved
@@ -244,6 +248,12 @@ public sealed partial class DomainVerificationWorker : LeaderElectedBackgroundSe
         // Not "was it ever checked": every pass stamps the check time, failed ones included, so that
         // would call a host that has never had DNS a takeover from its second night onwards.
         if (!servedBefore)
+        {
+            return false;
+        }
+
+        // A host with a public and a private address fails the check of its name, but it still answers.
+        if (response.Checks.Any(static check => check is { Kind: DomainVerificationService.TlsKind, Status: DomainVerificationService.OkStatus }))
         {
             return false;
         }
@@ -336,7 +346,7 @@ public sealed partial class DomainVerificationWorker : LeaderElectedBackgroundSe
     [LoggerMessage(
         EventId = 5620,
         Level = LogLevel.Warning,
-        Message = "Host {Host} stopped resolving after verifying successfully at {LastVerifiedAt}. "
+        Message = "Host {Host} does not resolve to a public address anymore, after verifying successfully at {LastVerifiedAt}. "
             + "If it is a CNAME whose target has been removed, somebody else can claim that name at "
             + "the provider and inherit this domain's association files and deep links. "
             + "Remove the record or restore the resource.")]

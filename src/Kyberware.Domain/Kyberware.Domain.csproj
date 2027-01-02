@@ -18,4 +18,8 @@
 
     <!-- On net11.0, Microsoft.Extensions.Logging.Abstractions is part of Microsoft.NETCore.App (NU1510). -->
 
+  <ItemGroup>
+    <InternalsVisibleTo Include="Kyberware.UnitTests" />
+  </ItemGroup>
+
 </Project>

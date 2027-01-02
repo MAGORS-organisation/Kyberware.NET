@@ -1,6 +1,8 @@
 using System.Diagnostics;
 using System.Diagnostics.CodeAnalysis;
+using System.IO.Pipelines;
 using System.Net;
+using System.Text;
 using System.Text.Json;
 
 using Kyberware.Crypto;
@@ -14,10 +16,12 @@ using Kyberware.Persistence.Fast.Attribution;
 using Kyberware.Persistence.Fast.Caching;
 using Kyberware.Persistence.Fast.Configuration;
 
+using Microsoft.AspNetCore.WebUtilities;
 using Microsoft.Extensions.Caching.Hybrid;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using Microsoft.Extensions.Primitives;
+using Microsoft.Net.Http.Headers;
 
 namespace Kyberware.Edge.Resolution;
 
@@ -46,9 +50,9 @@ namespace Kyberware.Edge.Resolution;
 /// existed, a slug whose link lives on another host and a slug whose link is not active are
 /// indistinguishable to the client, so a scan learns nothing from either the body or the clock. On a
 /// cache miss all of them also perform the same second cache write, so the expensive path is uniform
-/// too. The single exception is a network prefix already in the enumeration shadow ban, answered
-/// before any lookup at all — by then the client has proved it is scanning, and the ban exists for exactly
-/// that.
+/// too. The single exception is a client already in the enumeration shadow ban, answered
+/// before any lookup at all — by then its address, or its network, has proved that it is scanning this
+/// host, and the ban exists for exactly that.
 /// </para>
 /// </remarks>
 public sealed class LinkResolver
@@ -58,7 +62,18 @@ public sealed class LinkResolver
 
     private const string ConsentHostClaim = "host";
     private const string ConsentSlugClaim = "slug";
-    private const int MaxConsentFormContentLength = 8192;
+    private const string ConsentFormType = "application/x-www-form-urlencoded";
+
+    /// <summary>
+    /// The form of the interstitial has one field with a token of some hundred characters, also with the longest host.
+    /// </summary>
+    private const int MaxConsentFormBytes = 8192;
+    private const int MaxConsentFormFields = 8;
+    private const int MaxConsentFieldName = 64;
+    private const int MaxConsentFieldValue = 4096;
+
+    /// <summary>How long the form can need until it is complete. A browser sends it together with the headers.</summary>
+    private static readonly TimeSpan LongestConsentForm = TimeSpan.FromSeconds(10);
 
     /// <summary>
     /// How many claim codes one interstitial may draw before it is served without one.
@@ -202,7 +217,7 @@ public sealed class LinkResolver
         IPAddress? remoteIp = ClientRequestFactory.Canonical(context.Connection.RemoteIpAddress);
         string networkKey = EdgeRateLimitPartitions.NetworkKey(_ipHasher, remoteIp);
 
-        if (!HostNormalizer.TryNormalize(context.Request.Host.Host, out string host))
+        if (!NotFoundEnumerationGuard.TryReadSource(context, networkKey, out NotFoundSource source))
         {
             // The request never named anything addressable, so there is no budget to charge and no
             // click to record.
@@ -212,9 +227,11 @@ public sealed class LinkResolver
             return InterstitialResults.NotFound();
         }
 
-        // The only short circuit in the pipeline, and a deliberate one: a shadow banned prefix is
+        string host = source.Host;
+
+        // The only short circuit in the pipeline, and a deliberate one: a shadow banned client is
         // answered without a cache read or a query, and sees the same document as every other miss.
-        if (await _guard.IsShadowBannedAsync(context, networkKey, cancellationToken))
+        if (await _guard.IsShadowBannedAsync(context, source, cancellationToken))
         {
             EdgeLog.NotServed(_logger, host, NotFoundReasons.ShadowBanned);
             Record(started, ResolveOutcomes.NotFound, CacheLevels.None, ClientContext.Empty, DecisionNames.NotFound);
@@ -279,11 +296,11 @@ public sealed class LinkResolver
 
             // Only a slug that names nothing is a probe. A real link that has expired, is scheduled or
             // is switched off answers with the same 404, but the people following it are its audience,
-            // not a scanner: charging them would shadow ban a whole office or carrier NAT prefix, for
-            // every tenant's links, on the day a campaign ends.
+            // not a scanner: charging them would shadow ban everybody behind the address of an office or of
+            // a mobile network, for all links of the host, on the day a campaign ends.
             if (link is null)
             {
-                outcome = await ChargeNotFoundBudgetAsync(outcome, client, networkKey, cancellationToken);
+                outcome = await ChargeNotFoundBudgetAsync(outcome, source, cancellationToken);
             }
         }
 
@@ -345,7 +362,7 @@ public sealed class LinkResolver
         IPAddress? remoteIp = ClientRequestFactory.Canonical(context.Connection.RemoteIpAddress);
         string networkKey = EdgeRateLimitPartitions.NetworkKey(_ipHasher, remoteIp);
 
-        if (!HostNormalizer.TryNormalize(context.Request.Host.Host, out string host))
+        if (!NotFoundEnumerationGuard.TryReadSource(context, networkKey, out NotFoundSource source))
         {
             EdgeLog.NotServed(_logger, "-", NotFoundReasons.UnusableHost);
             Record(started, ResolveOutcomes.NotFound, CacheLevels.None, ClientContext.Empty, DecisionNames.NotFound);
@@ -353,7 +370,9 @@ public sealed class LinkResolver
             return InterstitialResults.NotFound();
         }
 
-        if (await _guard.IsShadowBannedAsync(context, networkKey, cancellationToken))
+        string host = source.Host;
+
+        if (await _guard.IsShadowBannedAsync(context, source, cancellationToken))
         {
             EdgeLog.NotServed(_logger, host, NotFoundReasons.ShadowBanned);
             Record(started, ResolveOutcomes.NotFound, CacheLevels.None, ClientContext.Empty, DecisionNames.NotFound);
@@ -362,8 +381,9 @@ public sealed class LinkResolver
         }
 
         if (_tokenCodec is null
-            || !context.Request.HasFormContentType
-            || context.Request.ContentLength is > MaxConsentFormContentLength)
+            || !MediaTypeHeaderValue.TryParse(context.Request.ContentType, out MediaTypeHeaderValue? type)
+            || !type.MediaType.Equals(ConsentFormType, StringComparison.OrdinalIgnoreCase)
+            || context.Request.ContentLength is > MaxConsentFormBytes)
         {
             Record(started, ResolveOutcomes.NotFound, CacheLevels.None, ClientContext.Empty, DecisionNames.NotFound);
 
@@ -380,13 +400,7 @@ public sealed class LinkResolver
                 type: ProblemCodes.Forbidden);
         }
 
-        string? submittedToken;
-        try
-        {
-            IFormCollection form = await context.Request.ReadFormAsync(cancellationToken);
-            submittedToken = form["token"].ToString();
-        }
-        catch (InvalidDataException)
+        if (await ReadConsentTokenAsync(context.Request, cancellationToken) is not { } submittedToken)
         {
             Record(started, ResolveOutcomes.NotFound, CacheLevels.None, ClientContext.Empty, DecisionNames.NotFound);
             return InterstitialResults.NotFound();
@@ -512,6 +526,53 @@ public sealed class LinkResolver
     }
 
     /// <summary>
+    /// Reads the token of the consent form, the only body that a route of the edge node reads.
+    /// </summary>
+    /// <returns>
+    /// The token, which is empty when the form has none, or <see langword="null"/> when the body is too large, does not
+    /// arrive in time, or is not a form.
+    /// </returns>
+    /// <remarks>
+    /// The body is counted as it arrives, because a request does not have to say its length. Nothing after the limit is
+    /// kept.
+    /// </remarks>
+    private async ValueTask<string?> ReadConsentTokenAsync(HttpRequest request, CancellationToken cancellationToken)
+    {
+        PipeReader body = request.BodyReader;
+
+        try
+        {
+            // Not a token for the read: the server could not read the rest of the body anymore, and would log an error.
+            using CancellationTokenSource tooSlow = new(LongestConsentForm, _timeProvider);
+            using CancellationTokenRegistration end = tooSlow.Token.Register(body.CancelPendingRead);
+            ReadResult read = await body.ReadAtLeastAsync(MaxConsentFormBytes + 1, cancellationToken);
+            string? text = read.IsCanceled || read.Buffer.Length > MaxConsentFormBytes
+                ? null
+                : Encoding.UTF8.GetString(read.Buffer);
+
+            body.AdvanceTo(read.Buffer.End);
+
+            if (text is null)
+            {
+                return null;
+            }
+
+            using FormReader form = new(text)
+            {
+                ValueCountLimit = MaxConsentFormFields,
+                KeyLengthLimit = MaxConsentFieldName,
+                ValueLengthLimit = MaxConsentFieldValue,
+            };
+
+            return form.ReadForm().TryGetValue("token", out StringValues token) ? token.ToString() : string.Empty;
+        }
+        catch (Exception exception) when (exception is InvalidDataException or IOException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>
     /// Charges a 404 to the enumeration budget and switches to 429 for the request that drains it.
     /// </summary>
     /// <remarks>
@@ -523,8 +584,7 @@ public sealed class LinkResolver
     /// </remarks>
     private async ValueTask<ResolveOutcome> ChargeNotFoundBudgetAsync(
         ResolveOutcome outcome,
-        ClientContext client,
-        string networkKey,
+        NotFoundSource source,
         CancellationToken cancellationToken)
     {
         if (!string.Equals(outcome.Metric, ResolveOutcomes.NotFound, StringComparison.Ordinal))
@@ -532,7 +592,7 @@ public sealed class LinkResolver
             return outcome;
         }
 
-        if (await _guard.RegisterAsync(networkKey, cancellationToken) == NotFoundVerdict.WithinBudget)
+        if (await _guard.RegisterAsync(source, cancellationToken) == NotFoundVerdict.WithinBudget)
         {
             return outcome;
         }

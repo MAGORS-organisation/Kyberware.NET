@@ -62,6 +62,9 @@ public static class AuditActions
     /// <summary>An application was edited.</summary>
     public const string AppUpdated = "app.updated";
 
+    /// <summary>The engine removed the store URL of an application, because a reputation source lists it.</summary>
+    public const string AppStoreUrlRemoved = "app.store_url_removed";
+
     /// <summary>An application was removed.</summary>
     public const string AppDeleted = "app.deleted";
 

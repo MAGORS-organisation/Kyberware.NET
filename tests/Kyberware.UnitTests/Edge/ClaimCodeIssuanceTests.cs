@@ -349,7 +349,6 @@ public sealed partial class ClaimCodeIssuanceTests
         public async ValueTask DisposeAsync()
         {
             _listener.Dispose();
-            _guard.Dispose();
             _metrics.Dispose();
             await _services.DisposeAsync();
         }

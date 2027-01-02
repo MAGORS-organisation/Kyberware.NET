@@ -7,6 +7,7 @@ Labels    kyberware.labels / kyberware.selectorLabels (release-wide) and the per
           kyberware.edge.*, kyberware.control.*, kyberware.migrate.* (component label added)
 Images    kyberware.image.edge, kyberware.image.control — repository:tag, tag defaulting to appVersion
 Secrets   kyberware.secretName (existingSecret or the rendered one), kyberware.migrate.secretName
+Cache     kyberware.valkey.password — the password of the bundled Valkey, or a message that says what to set
 Database  kyberware.postgres.controlKey, .edgeKey — the key with the connection string of each service
 Accounts  kyberware.serviceAccountName, kyberware.migrate.serviceAccountName (hook-scoped)
 Config    kyberware.env — ONE environment entry from an ASP.NET Core configuration key:
@@ -264,10 +265,35 @@ service gets the role that owns the tables. This must not happen silently when t
 {{- end -}}
 {{- end -}}
 
+{{/*
+kyberware.valkey.password — the password of the bundled Valkey. Without one, the subchart makes a random password, and no
+service could sign in. The chart cannot look into an existing Secret. Therefore it stops when it cannot be sure that Valkey
+and the services have the same password. secret.yaml always calls this. The subchart prefers global.valkey.password.
+*/}}
+{{- define "kyberware.valkey.password" -}}
+{{- $auth := .Values.valkey.auth -}}
+{{- $own := .Values.secrets.existingSecret -}}
+{{- $password := default $auth.password (dig "valkey" "password" "" (default dict .Values.global)) -}}
+{{- $elsewhere := "" -}}
+{{- if $own -}}
+{{- $elsewhere = printf ". Also put it into the connection string in the Secret %s, key %s: %s:6379,password=<the same password>" $own .Values.secrets.keys.valkeyConnectionString (include "kyberware.valkey.host" .) -}}
+{{- end -}}
+{{- if and $auth.existingSecret (not $own) -}}
+{{- fail "valkey.auth.existingSecret needs secrets.existingSecret, because the chart cannot read the password for the connection string: set valkey.auth.password instead, or put the connection string into a Secret of your own" -}}
+{{- end -}}
+{{- if not (or $password $auth.existingSecret) -}}
+{{- fail (printf "valkey.auth.password is required when valkey.enabled=true, for example the output of: openssl rand -hex 24%s" $elsewhere) -}}
+{{- end -}}
+{{- if regexMatch "[,\\s]" (toString $password) -}}
+{{- fail "valkey.auth.password has a comma or white space, and the connection string of Valkey cannot have them in a password" -}}
+{{- end -}}
+{{- $password -}}
+{{- end -}}
+
 {{- define "kyberware.valkey.connectionString" -}}
 {{- if .Values.valkey.enabled -}}
 {{- if .Values.valkey.auth.enabled -}}
-{{- printf "%s:6379,password=%s" (include "kyberware.valkey.host" .) .Values.valkey.auth.password -}}
+{{- printf "%s:6379,password=%s" (include "kyberware.valkey.host" .) (include "kyberware.valkey.password" .) -}}
 {{- else -}}
 {{- printf "%s:6379" (include "kyberware.valkey.host" .) -}}
 {{- end -}}

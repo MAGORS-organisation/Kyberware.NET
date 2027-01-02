@@ -68,14 +68,17 @@ These changes do not break a client or an installation, and each release can hav
 - a new configuration key, if its default keeps the behavior;
 - a different default of a configuration key. `CHANGELOG.md` names it;
 - a check that permits more than before, for example a longer text in a request;
+- a new or a lower limit for requests in a period or at the same time, if the route has the status `429` in the OpenAPI
+  document. `CHANGELOG.md` names it;
 - a further part of the signature of a webhook, and a further kind of key (see below).
 
 **Signature of a webhook:** a later release can add a further part to the header `Kyberware-Signature`, for example a version
 next to `v1` and `v2`, or an identifier of its key. It can add a further name to the header `Kyberware-Alg`, and a key with
 another `kty`, `alg`, or `crv` to `/.well-known/jwks.json`. A receiver ignores each part and each key that it does not know, and
 it checks the signature with the ones that it knows. `t`, `v1`, `v2`, and `kid` keep their meaning: `kid` names the key of `v2`.
-To find the algorithm of `v2`, use the `alg` of this key, and not `Kyberware-Alg`. The header `Kyberware-Signature` can have up to
-8,192 characters.
+To find the algorithm of `v2`, use the `alg` of this key, and not `Kyberware-Alg`. `v1` signs `<t>.<body>`, and `v2` signs
+`<t>.<webhook ID>.<body>`, with the `id` of the webhook as the API writes it. A further part with a key of the server also signs
+the webhook ID. The header `Kyberware-Signature` can have up to 8,192 characters.
 
 These changes break a client. Only a new major version can have them:
 
@@ -170,6 +173,10 @@ Each route follows these conventions.
   import without a `Content-Length` ends at this limit: the last line of the answer has the error `payload-too-large`, and
   the short links of the rows before it exist. The body of `POST /abuse-reports` can have 128 KiB. An answer can have a longer
   value than a request, because an older release stored it.
+- **Limits for the number of requests:** each route that has the status `429` in the OpenAPI document can refuse a request.
+  The reason is too many requests in a period or at the same time. The control plane did not act on the refused request.
+  Wait for the number of seconds in `Retry-After`, and then send it again. A client must handle this answer, because a
+  later release can have a lower limit. [README.md](../README.md#rate-limits) has the limits of this release.
 - **Errors:** an error of the control plane is a problem document (RFC 9457). Use its `type`, not its `title` or its
   `detail`. One cause has one type, and `about:blank` is the type of an error that has no type of its own.
   `validation-failed` of `/api/v1/*` has `errors`: the name of a parameter or a member, and what is wrong with it. It can
@@ -195,8 +202,9 @@ Each route follows these conventions.
 - `POST /api/v1/claim-codes` does not accept `Idempotency-Key`. The control plane stores only a hash of the code, so it
   cannot give the same answer again.
 - An amount in `values` of a breakdown has no `currency` when the app sent no currency code of three letters.
-- When the control plane refuses a value that is not valid, the status is `400`. Only a target URL that is not safe and a
-  short link that is too large give `422`. In a bulk import, the row has the error.
+- When the control plane refuses a value that is not valid, the status is `400`. Only a URL that is not safe and a short
+  link that is too large give `422`. The URL is a target of a short link, or the `store_url` of an application. In a bulk
+  import, the row has the error.
 - An identifier in a body that names no object of the tenant is a value that is not valid, for example `domain_id` or
   `campaign_id` of a short link, or an item of `domain_ids` of an application. The answer is the same for an object of a
   different tenant.

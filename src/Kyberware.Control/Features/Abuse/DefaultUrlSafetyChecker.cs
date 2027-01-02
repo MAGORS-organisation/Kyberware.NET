@@ -1,8 +1,7 @@
 using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
-using System.Net;
-using System.Net.Sockets;
 
+using Kyberware.Control.Features.Shared;
 using Kyberware.Domain.Abuse;
 using Kyberware.Domain.Ports;
 
@@ -33,27 +32,32 @@ public sealed class DefaultUrlSafetyChecker : IUrlSafetyChecker
     private const string AddressSource = TargetUrlPolicy.AddressSource;
 
     private readonly IEnumerable<IUrlReputationProvider> _providers;
+    private readonly PublicHostResolver _hosts;
     private readonly AbuseMetrics _metrics;
     private readonly TimeProvider _timeProvider;
     private readonly ILogger<DefaultUrlSafetyChecker> _logger;
 
     /// <summary>Creates the checker.</summary>
     /// <param name="providers">Reputation sources, consulted in registration order.</param>
+    /// <param name="hosts">Resolves the host of a target.</param>
     /// <param name="metrics">Instruments.</param>
     /// <param name="timeProvider">Clock used to stamp verdicts.</param>
     /// <param name="logger">Logger.</param>
     public DefaultUrlSafetyChecker(
         IEnumerable<IUrlReputationProvider> providers,
+        PublicHostResolver hosts,
         AbuseMetrics metrics,
         TimeProvider timeProvider,
         ILogger<DefaultUrlSafetyChecker> logger)
     {
         ArgumentNullException.ThrowIfNull(providers);
+        ArgumentNullException.ThrowIfNull(hosts);
         ArgumentNullException.ThrowIfNull(metrics);
         ArgumentNullException.ThrowIfNull(timeProvider);
         ArgumentNullException.ThrowIfNull(logger);
 
         _providers = providers;
+        _hosts = hosts;
         _metrics = metrics;
         _timeProvider = timeProvider;
         _logger = logger;
@@ -140,39 +144,9 @@ public sealed class DefaultUrlSafetyChecker : IUrlSafetyChecker
 
         try
         {
-            IPAddress[] addresses = IPAddress.TryParse(target.Host, out IPAddress? literal)
-                ? [literal]
-                : await Dns.GetHostAddressesAsync(target.Host, ct);
-
-            if (addresses.Length == 0)
-            {
-                return UrlSafetyVerdict.Reject(
-                    UrlSafetyLevel.Blocked,
-                    AddressSource,
-                    "The target host does not resolve to any address.");
-            }
-
-            foreach (IPAddress candidate in addresses)
-            {
-                if (TargetUrlPolicy.IsForbiddenAddress(candidate))
-                {
-                    return UrlSafetyVerdict.Reject(
-                        UrlSafetyLevel.Blocked,
-                        AddressSource,
-                        "The target host resolves to an address that is not a permitted target.");
-                }
-            }
-
-            return null;
-        }
-        catch (SocketException)
-        {
-            // A name that does not resolve is not an infrastructure failure worth an error log; it
-            // is an ordinary rejection an operator sees in the API response.
-            return UrlSafetyVerdict.Reject(
-                UrlSafetyLevel.Blocked,
-                AddressSource,
-                "The target host could not be resolved.");
+            return await _hosts.IsPublicAsync(target.Host, ct)
+                ? null
+                : UrlSafetyVerdict.Reject(UrlSafetyLevel.Blocked, AddressSource, PublicHostResolver.Refusal);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
         {
@@ -184,10 +158,7 @@ public sealed class DefaultUrlSafetyChecker : IUrlSafetyChecker
                 ex,
                 "Resolving a target host failed unexpectedly; the target was refused.");
 
-            return UrlSafetyVerdict.Reject(
-                UrlSafetyLevel.Blocked,
-                AddressSource,
-                "The target host could not be checked and was refused.");
+            return UrlSafetyVerdict.Reject(UrlSafetyLevel.Blocked, AddressSource, PublicHostResolver.Refusal);
         }
     }
 

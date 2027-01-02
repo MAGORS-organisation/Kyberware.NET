@@ -120,8 +120,8 @@ public sealed class WebhookTestCommandTests
     }
 
     [Theory]
-    [InlineData("The destination resolves only to addresses that are not permitted targets. (hooks.example.com:443)", "the host has no public address, so the server refuses it.")]
-    [InlineData("The destination resolves only to addresses that are not permitted targets.", "the host has no public address, so the server refuses it.")]
+    [InlineData("The host does not resolve, or not all of its addresses are public. (hooks.example.com:443)", "the host does not resolve, or it has no public address.")]
+    [InlineData("The host does not resolve, or not all of its addresses are public.", "the host does not resolve, or it has no public address.")]
     [InlineData("The destination host is an internal name and is never a permitted target. (hooks.example.com:443)", "the host is an internal name, which the server refuses.")]
     [InlineData("The destination host is an internal name and is never a permitted target.", "the host is an internal name, which the server refuses.")]
     public async Task A_host_the_server_refuses_points_at_a_public_address(string error, string reason)

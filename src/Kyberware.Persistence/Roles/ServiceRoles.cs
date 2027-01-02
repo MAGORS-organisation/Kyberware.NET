@@ -75,6 +75,8 @@ public sealed class ServiceRoles
 
         try
         {
+            await ExecuteAsync(connection, KyberwareRoleScripts.FixSearchPath, cancellationToken);
+
             Login? control = await PrepareAsync(connection, _control, cancellationToken);
             Login? edge = await PrepareAsync(connection, _edge, cancellationToken);
 
@@ -86,6 +88,7 @@ public sealed class ServiceRoles
 
             await SetAsync(connection, "kyberware.control_role", control?.Role, cancellationToken);
             await SetAsync(connection, "kyberware.edge_role", edge?.Role, cancellationToken);
+            await SetAsync(connection, "kyberware.platform_of", KyberwareAnalyticsScripts.PlatformOf, cancellationToken);
             await ExecuteAsync(connection, KyberwareRoleScripts.SetRights, cancellationToken);
         }
         finally

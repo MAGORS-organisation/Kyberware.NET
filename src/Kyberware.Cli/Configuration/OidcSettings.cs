@@ -17,9 +17,16 @@ internal sealed record OidcSettings
     [JsonPropertyName("client_id")]
     public string? ClientId { get; init; }
 
-    /// <summary>The audience of the server's tokens at sign-in, for display and messages.</summary>
+    /// <summary>The audience of the server's tokens at sign-in. A renewed token must have it.</summary>
     [JsonPropertyName("audience")]
     public string? Audience { get; init; }
+
+    /// <summary>
+    /// <see langword="true"/> when the user accepted <see cref="Audience"/> for this server, issuer and client. Absent
+    /// when the audience is the address of the server, and in a configuration that an older CLI client wrote.
+    /// </summary>
+    [JsonPropertyName("audience_accepted")]
+    public bool? AudienceAccepted { get; init; }
 
     /// <summary>The scopes the sign-in requested.</summary>
     [JsonPropertyName("scopes")]

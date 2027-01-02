@@ -10,6 +10,9 @@ namespace Kyberware.Persistence.Sql;
 /// </remarks>
 internal static class KyberwareAnalyticsScripts
 {
+    /// <summary>The code of <c>kyberware_platform_of()</c>.</summary>
+    internal static string PlatformOf { get; } = CreateAnalyticsTables.Split("$kyberware_platform_of$")[1];
+
     /// <summary>Creates the analytics tables and <c>kyberware_platform_of()</c>, where they do not exist yet.</summary>
     internal const string CreateAnalyticsTables = """
         -- Kyberware — PostgreSQL analytics rollup schema: Postgres partitions first, an honest

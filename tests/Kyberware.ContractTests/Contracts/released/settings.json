@@ -435,7 +435,7 @@
       }
     },
     "KYBERWARE_REQUIRE_DOMAIN_OWNERSHIP_VERIFICATION": {
-      "default": "false",
+      "default": "",
       "properties": {
         "kyberware-control Kyberware:Control:RequireDomainOwnershipVerification": {
           "type": "boolean"
@@ -916,8 +916,12 @@
       }
     },
     "helm control.config.requireDomainOwnershipVerification": {
-      "type": "boolean",
-      "default": "false",
+      "enum": [
+        "",
+        true,
+        false
+      ],
+      "default": "",
       "properties": {
         "kyberware-control Kyberware:Control:RequireDomainOwnershipVerification": {
           "type": "boolean"
@@ -3038,9 +3042,10 @@
     },
     "helm valkey.auth.enabled": {
       "type": "boolean",
-      "default": "false"
+      "default": "true"
     },
     "helm valkey.auth.password": {
+      "pattern": "^[^,\\s]*$",
       "type": "string"
     },
     "helm valkey.enabled": {
@@ -3054,6 +3059,9 @@
       "pattern": "^(sha256:[a-f0-9]{64})?$",
       "type": "string",
       "default": "<digest>"
+    },
+    "helm valkey.networkPolicy.allowExternal": {
+      "default": "false"
     },
     "helm valkey.primary.persistence.enabled": {
       "default": "false"
@@ -3224,8 +3232,7 @@
       "default": "https"
     },
     "kyberware-control Kyberware:Control:RequireDomainOwnershipVerification": {
-      "type": "boolean",
-      "default": false
+      "type": "boolean"
     },
     "kyberware-control Kyberware:Control:SingleTenant": {
       "type": "boolean",

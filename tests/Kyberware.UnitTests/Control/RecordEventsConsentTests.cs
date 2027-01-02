@@ -178,8 +178,8 @@ public sealed class RecordEventsConsentTests : IDisposable
         AddLink(77, "open", domain: null);
         _store.DuringLookUp = async () =>
         {
-            Assert.True(await _limiters.MayTellAsync("a", new("go.example.com", "guess-1"), exists: false, TestContext.Current.CancellationToken));
-            Assert.True(await _limiters.MayTellAsync("a", new("go.example.com", "guess-2"), exists: false, TestContext.Current.CancellationToken));
+            Assert.True(await _limiters.MayTellAsync("a", new("go.example.com", "guess-1"), found: null, Tenant, TestContext.Current.CancellationToken));
+            Assert.True(await _limiters.MayTellAsync("a", new("go.example.com", "guess-2"), found: null, Tenant, TestContext.Current.CancellationToken));
         };
 
         EventBatchOutcome outcome = await RecordFromAsync("a", Open("open"));
@@ -220,11 +220,12 @@ public sealed class RecordEventsConsentTests : IDisposable
     }
 
     [Fact]
-    public async Task Record_FromAnAddressWithoutANetworkLimit_LooksEachSlugUp()
+    public async Task Record_WhenTheOperatorSwitchedTheLimitOff_LooksEachSlugUp()
     {
         AddLink(77, "open", domain: null);
+        using var noLimit = new AttributionRateLimiters(Options.Create(new AttributionRateLimitOptions { LinkResolvePerNetworkPerMinute = 0 }));
 
-        EventBatchOutcome outcome = await RecordAsync([.. Enumerable.Range(0, 50).Select(i => Open($"guess-{i}")), Open("open")]);
+        EventBatchOutcome outcome = await RecordFromAsync("a", noLimit, [.. Enumerable.Range(0, 50).Select(i => Open($"guess-{i}")), Open("open")]);
 
         Assert.Equal(new EventBatchOutcome(Accepted: 51, Rejected: 0, DirectOpenAttributed: true), outcome);
         Assert.Equal(51, _store.LookedUpHosts.Count);
@@ -232,23 +233,39 @@ public sealed class RecordEventsConsentTests : IDisposable
 
     /// <summary>These opens say nothing about a slug that somebody could guess, so they cost the network nothing.</summary>
     [Fact]
-    public async Task Record_AnExpiredLink_AForeignHost_AndASwitchedOffDomain_AreNoGuess()
+    public async Task Record_AForeignHost_AndASwitchedOffDomain_AreNoGuess()
     {
         AddLink(77, "open", domain: null);
-        AddLink(78, "expired", domain: null, servable: false);
         _store.Domains[(Tenant, "off.example.com")] = new OwnDomain(ConsentMode: null, IsActive: false);
 
         EventBatchOutcome outcome = await RecordFromAsync(
             "a",
             [
-                Open("expired"),
                 .. Enumerable.Range(0, 5).Select(static i => new EventDto { Type = "link_open", Url = $"https://somebody-else.example.com/slug-{i}" }),
                 .. Enumerable.Range(0, 5).Select(static i => new EventDto { Type = "link_open", Url = $"https://off.example.com/slug-{i}" }),
                 Open("open"),
             ]);
 
-        Assert.Equal(new EventBatchOutcome(Accepted: 12, Rejected: 0, DirectOpenAttributed: true), outcome);
+        Assert.Equal(new EventBatchOutcome(Accepted: 11, Rejected: 0, DirectOpenAttributed: true), outcome);
         Assert.False(await _limiters.IsSlugGuessingBlockedAsync("a", TestContext.Current.CancellationToken));
+    }
+
+    /// <summary>
+    /// The calls of <c>/v1/resolve-link</c> show whether the budget is spent. So a link that nobody can open costs as much as a slug
+    /// without a link, also when it is on the host by mistake and belongs to another tenant.
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Record_ALinkThatTheClientMustNotKnow_IsAGuess(bool ofAnotherTenant)
+    {
+        AddLink(78, "hidden", domain: null, servable: ofAnotherTenant, tenant: ofAnotherTenant ? Guid.Parse("99999999-9999-9999-9999-999999999999") : Tenant);
+        _store.Domains[(Tenant, "go.example.com")] = new OwnDomain(ConsentMode: null, IsActive: true);
+
+        _ = await RecordFromAsync("a", Open("hidden"), Open("guess-1"));
+
+        Assert.Null(_writer.Events[0].LinkId);
+        Assert.True(await _limiters.IsSlugGuessingBlockedAsync("a", TestContext.Current.CancellationToken));
     }
 
     [Theory]
@@ -315,26 +332,28 @@ public sealed class RecordEventsConsentTests : IDisposable
         Assert.Empty(_store.OutboxEvents);
     }
 
-    private Task<EventBatchOutcome> RecordAsync(params EventDto[] events) => RecordFromAsync(limitedNetwork: null, events);
+    private Task<EventBatchOutcome> RecordAsync(params EventDto[] events) => RecordFromAsync("network", events);
 
-    private Task<EventBatchOutcome> RecordFromAsync(string? limitedNetwork, params EventDto[] events) =>
+    private Task<EventBatchOutcome> RecordFromAsync(string network, params EventDto[] events) => RecordFromAsync(network, _limiters, events);
+
+    private Task<EventBatchOutcome> RecordFromAsync(string network, AttributionRateLimiters limiters, EventDto[] events) =>
         new RecordEvents(
             _store,
             _writer,
-            _limiters,
+            limiters,
             _metrics.Instruments,
             new ControlTestClock(Now),
             Options.Create(new AttributionOptions()),
             NullLogger<RecordEvents>.Instance).ExecuteAsync(
                 new EventBatchDto { InstallId = "install-1", Platform = "ios", Events = events },
                 Caller,
-                limitedNetwork,
+                network,
                 TestContext.Current.CancellationToken);
 
-    private void AddLink(long id, string slug, ConsentMode? domain, bool servable = true) => _store.AddLink(
+    private void AddLink(long id, string slug, ConsentMode? domain, bool servable = true, Guid? tenant = null) => _store.AddLink(
         new AttributedLink(
             id,
-            Tenant,
+            tenant ?? Tenant,
             "/open",
             Campaign: null,
             Title: null,

@@ -102,7 +102,7 @@ An edge node looks for a short link in L1, then in L2, and then in L3. It copies
 | **L3** | PostgreSQL, on disk | The complete installation | No end |
 
 - **Size of L1:** L1 takes at most a quarter of the memory limit of an edge node. When it is full, the edge node first deletes the entries that it did not use for the longest time.
-- **Other lifetimes:** An association file stays in the caches for 15 minutes. A slug or an association file that does not exist stays there for 15 seconds. A network that asks for too many of these slugs gets HTTP `404` for each short link for 15 minutes ([Rate Limits](#rate-limits)).
+- **Other lifetimes:** An association file stays in the caches for 15 minutes. A slug or an association file that does not exist stays there for 15 seconds. An address that asks for too many of these slugs gets HTTP `404` for each short link of this domain for 15 minutes. A network has a limit of its own ([Rate Limits](#rate-limits)).
 - **Changes:** When you change a short link or a custom domain, the control plane first writes the change to PostgreSQL. Then it deletes the entries of this short link or domain in Valkey, and tells all edge nodes to delete their own copies (channel `kyberware:cache:invalidation`).
 - **Read replica of PostgreSQL** (`ConnectionStrings__PostgresRead`): A replica gets each change a little later. Thus the edge nodes delete the entries a second time, 3 to 6 seconds later. If the replica is more than 3 seconds behind, an old value can stay in use for up to 10 minutes.
 - **Clicks:** A redirect never waits for the statistics. An edge node keeps up to 100,000 click events in memory. It writes them to PostgreSQL when it has 5,000 events, or after 250 ms. If the process stops abnormally, it loses the events in memory.
@@ -194,7 +194,7 @@ To remove the stack with its data, run `docker compose down --volumes` in the `d
 
 In addition to the [Prerequisites](#prerequisites), you need:
 
-- A DNS record that points your domain to the IP address of the server.
+- A DNS record of the type A that points your domain to the IPv4 address of the server. The domain must have no AAAA record. The network of the Compose file has only IPv4, so the services see each visitor with IPv6 as the Docker gateway.
 - The `deploy` directory of the release: `git clone --depth 1 --branch v<release> https://github.com/MAGORS-organisation/Kyberware.NET.git`.
 - These values for the file `.env`:
 
@@ -256,6 +256,7 @@ Helm stores the values of an installation in the cluster, also the secrets. For 
    - **Ingress controller:** the example is for ingress-nginx in the namespace `ingress-nginx`. For a different one, change `ingress.className`, and also set `ingress.controller` and `networkPolicy.ingressController`.
    - **Large bulk imports:** an import can have 64 MiB. If your Ingress controller or a proxy in front of it limits the size of a request, permit this size for the path `/api/v1/links/bulk`. For ingress-nginx, the chart does this with an Ingress of its own. By default, Traefik ends a request when its body needs more than 60 seconds (`respondingTimeouts.readTimeout`). An API client of your own must send a `Content-Length` or use HTTP/2, because some proxies end a large import without them.
    - **Valkey:** keep the connection string in this file. Helm divides a value of `--set` at each comma.
+   - **Bundled PostgreSQL and Valkey (only for an evaluation):** omit `externalPostgres`, `externalValkey` and `networkPolicy`. Set `postgresql.enabled` and `valkey.enabled` to `true`, and set `postgresql.auth.password` and `valkey.auth.password`. For each password, use the output of `openssl rand -hex 24`. Without them, the chart stops with a message.
    - **Network policy:** the edge nodes and the migration job can connect only to the servers in `networkPolicy`. If a server does not use the port `5432` or `6379`, also set `networkPolicy.postgres.port` or `networkPolicy.valkey.port`.
 3. Generate a bootstrap owner key and two secrets:
    ```sh
@@ -290,7 +291,7 @@ With a Secret of your own, the chart reads all secrets and connection strings fr
 
    > **WARNING — Too Many Rights:** If you omit the next step, both services use the role that owns the tables. A person who takes control of an edge node can then read and change all data.
 4. Remove the comment sign and one space in front of `keys` and of the two key names, below `secrets`.
-5. Remove `externalPostgres` and `externalValkey` from `my-values.yaml`. The chart does not use them with a Secret of your own.
+5. Remove `externalPostgres` and `externalValkey` from `my-values.yaml`. The chart does not use them with a Secret of your own. If you use the bundled Valkey (`valkey.enabled=true`), its password must be the same in two places: in `valkey.auth.password`, and in the connection string in your Secret.
 6. Run the command `helm install` of step 4 above without the three `--set` options. Write `-f values-production.yaml` in front of `-f my-values.yaml`, because the last file has priority.
 7. **Verification:** Do step 5 of the installation.
 
@@ -356,6 +357,7 @@ As an alternative to this procedure and the next one, run `kyberware setup`. It 
 
 - **Your apps and websites:** Their developers continue with [SDK Integration](#sdk-integration).
 - **Other organizations on your installation:** Give each one a tenant of its own ([docs/cli.md](docs/cli.md#workspace-and-workspaces)). A new tenant has no API key, so its people need single sign-on.
+  - **Proof of a domain:** From the second tenant on, each new domain needs a DNS TXT record before it becomes active. A domain that is active stays active. To change this rule, set `KYBERWARE_REQUIRE_DOMAIN_OWNERSHIP_VERIFICATION` in `deploy/.env`, or `control.config.requireDomainOwnershipVerification` in the Helm values.
 - **Single sign-on:** Your colleagues can sign in through your identity provider ([docs/cli.md](docs/cli.md#what-the-identity-provider-needs)).
 
 ---
@@ -440,7 +442,7 @@ Docker Compose and Helm configure TLS and routing for one domain. You configure 
 
 **Docker Compose:**
 
-1. Add a DNS record that points the new domain to the server.
+1. Add a DNS record of the type A that points the new domain to the server. The domain must have no AAAA record ([Option A](#option-a-single-server-docker-compose)).
 2. Add these lines to the end of `deploy/Caddyfile`. Write your domain in place of `go2.example.com`:
    ```text
    go2.example.com {
@@ -624,6 +626,24 @@ A line with `WARNING: The role` names a right that a service does not need. The 
    - If the service is a member of a different role, end this membership, for example with `REVOKE pg_read_all_data FROM kyberware_edge;`.
 3. **Verification:** Start the migration again with `docker compose run --rm migrate` or `helm upgrade`. Its output must not have `WARNING: The role`.
 
+#### Objects of a Service
+
+The migration ends with `because this belongs to the role` when a service owns a part of the database. A person who took control of the service can have made some of its objects. If you gave such an object to the role `kyberware`, its code could run with all rights. Therefore look at each object first. Do these steps in the database of Kyberware, as a superuser of the PostgreSQL server:
+
+1. List everything that the role in the message owns. Do not omit the first statement. Without it, PostgreSQL can run code of the service with your rights.
+   ```sql
+   SET search_path = pg_catalog, pg_temp;
+   SELECT object.type, object.identity
+   FROM pg_shdepend, pg_identify_object(classid, objid, objsubid) AS object
+   WHERE deptype = 'o' AND refobjid = 'kyberware_control'::regrole
+     AND dbid IN (0, (SELECT oid FROM pg_database WHERE datname = current_database()));
+   SELECT tablename, rulename FROM pg_rules WHERE schemaname = 'public';
+   ```
+2. If the message has the words `also owns other objects`, look at each object that it names. Also look at each rule in the second list: Kyberware has no rules. If Kyberware did not make an object, drop it, or give it to a role that no service uses. If Kyberware made it, change its owner, for example with `ALTER FUNCTION public.kyberware_uuidv7() OWNER TO kyberware;`.
+3. Start the migration again with `docker compose run --rm migrate` or `helm upgrade`.
+4. If the message now has a statement with `REASSIGN OWNED BY`, run this statement. The role then owns only objects of Kyberware. If your managed service has no superuser, first run `GRANT kyberware_control, kyberware TO CURRENT_USER;`.
+5. **Verification:** Start the migration again. Its output must have the line `The control plane uses the role kyberware_control.` For the edge nodes, the line names `kyberware_edge`.
+
 #### PgBouncer
 
 - **Edge nodes:** PgBouncer can use `pool_mode = transaction`.
@@ -634,7 +654,7 @@ A line with `WARNING: The role` names a right that a service does not need. The 
 
 Country rules and country statistics need a GeoIP database in the MaxMind format, a City or a Country edition. Rules and statistics for regions need a City edition. Kyberware does not include such a database. You can supply the file yourself, or the control plane downloads it and refreshes it every 7 days.
 
-Each edge node looks at the file every 5 minutes, and loads a new file without a restart. If the new file is not correct, the edge node keeps its data. The edge node holds the file in memory. For a large City edition, increase its memory limit by two times the size of the file. The settings are `KYBERWARE_EDGE_MEMORY`, and `edge.resources.limits.memory` with Helm.
+Each edge node looks at the file every 5 minutes, and loads a new file without a restart. If the new file is not correct, the edge node keeps its data. The edge node holds the file in memory. For a large City edition, increase its memory limit by two times the size of the file. The settings are `KYBERWARE_EDGE_MEMORY`, and `edge.resources.limits.memory` with Helm. When the memory is too small for a file, the edge node does not load it, and its log names these settings.
 
 > **NOTICE — License of the Data:** You use the data under the license of its provider, for example the [GeoLite license](https://www.maxmind.com/en/geolite2/eula). This license asks you to name the source. An example is "This product includes GeoLite Data created by MaxMind, available from https://www.maxmind.com". It also asks you to delete an old database within 30 days after a newer one is available.
 
@@ -761,7 +781,7 @@ Both services have metrics, but they do not publish them by default. Select one 
 | `kyberware_geoip_build_timestamp_seconds` | The time at which the provider built the GeoIP database. An alert rule for an old database is `time() - kyberware_geoip_build_timestamp_seconds > 30 * 86400`. |
 | `kyberware_edge_domain_verification_failures` | The registered domains whose association file an edge node could not make at its last try. Without this file, a short link of the domain opens the website and not the app. |
 | `kyberware_worker_runs_total` with `outcome="failed"` | The background jobs that failed. The refresh of the GeoIP database has the label `job="kyberware.worker.geoip-update"`. In Prometheus, this label is `exported_job`, because Prometheus uses `job` for its own target. |
-| `kyberware_attribution_rejected_total` with `outcome="network_rate_limited"` | The requests of SDKs that one of the last three limits in [Rate Limits](#rate-limits) refused. It also counts the requests of a network that named too many slugs that do not exist. The statistics then do not have the direct opens of this network, and no other metric shows this. |
+| `kyberware_attribution_rejected_total` with `outcome="network_rate_limited"` | The requests of SDKs that one of the last three limits in [Rate Limits](#rate-limits) refused. It also counts the requests of a network that named too many unknown slugs. The statistics then do not have the direct opens of this network, and no other metric shows this. |
 
 ### Rate Limits
 
@@ -771,7 +791,8 @@ A client that exceeds a limit gets HTTP `429`. A **network** is a `/24` range of
 |---|---|---|
 | **Edge nodes** | | |
 | Visits, for each network | 600 per minute | `Kyberware:RateLimits:Edge:Resolve:PermitsPerWindow` |
-| Visits of slugs that do not exist, for each network | 40 at once, and then 20 per minute | `Kyberware:RateLimits:Edge:NotFound` |
+| Visits of slugs that do not exist, for each address and domain | 40 at once, and then 20 per minute | `Kyberware:RateLimits:Edge:NotFound` |
+| Visits of slugs that do not exist, for each network and domain | 200 at once, and then 100 per minute | 5 times the two values above |
 | QR codes, for each address | 30 per minute | `Kyberware:RateLimits:Edge:Qr` |
 | **Management API** | | |
 | New short links, for each API key | 60 per minute, but 10 per minute in the first 7 days of a tenant | `Kyberware:RateLimits:LinkCreatePerMinute`, `Kyberware:RateLimits:NewTenantLinkCreatePerMinute` |
@@ -779,8 +800,13 @@ A client that exceeds a limit gets HTTP `429`. A **network** is a `/24` range of
 | Other changes, for each API key | 120 per minute | `Kyberware:RateLimits:WritePerMinute` |
 | Bulk imports at the same time, for each tenant | 2 | `Kyberware:RateLimits:BulkConcurrentBatches` |
 | Statistics streams at the same time, for each tenant | 10 | None |
+| Statistics reports at the same time, for each tenant | 4. At most 2 of them are counts of its streams. | None |
+| Statistics reports at the same time, for each replica | 12 | None |
+| Statistics exports at the same time | 1 for each tenant, and 2 for each replica | None |
+| Exports of a tenant (`GET /api/v1/exports/tenant`) at the same time | 1 for each tenant, and 8 for each replica | None |
 | Checks of an API key or an SDK key, for each network and key | 10 at once, and then 10 per minute | `Kyberware:RateLimits:AuthAttemptBurst`, `Kyberware:RateLimits:AuthAttemptsPerMinute` |
 | Checks of all keys together, for each network | 60 at once, and then 60 per minute | 6 times the two values above |
+| Checks of keys at the same time, for all networks together | One for each processor, but at least 2 and at most 8 | None |
 | Abuse reports, for each address | 5 per hour | `Kyberware:Abuse:ReportsPerHourPerIp` |
 | **SDK routes and claim codes, for each tenant** | | |
 | `/v1/resolve`, for each `install_id` | 5 per hour | See below |
@@ -795,22 +821,72 @@ A client that exceeds a limit gets HTTP `429`. A **network** is a `/24` range of
 | `/v1/events`, for each network | 6,000 events per minute | `KYBERWARE_EVENTS_PER_NETWORK_PER_MINUTE` |
 
 - **"See below":** The setting is in the section `Kyberware:RateLimits` of the control plane. [AttributionOptions.cs](src/Kyberware.Control/Features/Attribution/AttributionOptions.cs) has its name. A new release can change these names.
-- **The last three limits:** They do not apply to private addresses. With Helm, they are in `control.config.rateLimits`. The value `0` switches a limit off. Without the limit of `/v1/resolve-link`, each person who has an SDK key can test any number of slugs.
-- **Slugs that do not exist, on the edge nodes:** Above the limit, the network gets HTTP `429` one time. Then it gets HTTP `404` for each short link for 15 minutes, also for a short link that exists.
+- **The last three limits:** With Helm, they are in `control.config.rateLimits`. All clients of a tenant without a public address share 20 times each of these limits (see "Proxy" below). The value `0` switches a limit off for all clients. Without the limit of `/v1/resolve-link`, each person who has an SDK key can test any number of slugs.
+- **Slugs that do not exist, on the edge nodes:**
+  - Above the limit, the address gets HTTP `429` one time. Then it gets HTTP `404` for each short link of this domain for 15 minutes, also for a short link that exists. With IPv6, an address is a `/64` range.
+  - Above the limit of a network, the same applies to all its addresses, also to an address that did not open such a slug. One address alone cannot get there, because its own limit is lower.
+  - A browser marks its requests for images and for other parts of a web page (`Sec-Fetch-Dest`). It also marks a request that it sends before a person opens the link (`Sec-Purpose`). All these requests have a limit of their own. Above it, a person can still open the short links.
+  - A script can open a short link without a click on its page. A browser then sends `Sec-Fetch-Site` without `Sec-Fetch-User`. These requests also have a limit of their own. Above it, a page that redirects with a script gets HTTP `404`, but a person can still click on the short links.
+  - This protection needs HTTPS and a current browser. Without these headers, and after a click on such a page, a request counts for the person.
 - **Checks of a key:** After a check, the control plane keeps a correct key in memory for 60 seconds, and does not check it again during this time (`Kyberware:Identity:CredentialCacheSeconds`). Requests with the same key that arrive during a check wait for its result. When the key is correct, they do not count. Above the limit, nobody checks the key, and the request gets HTTP `429`, also with a correct key. The SDKs keep their events then, and send them later.
-- **Slugs that do not exist, on the SDK routes:** A network can name 20 different ones in one minute, in calls of `/v1/resolve-link` and in `link_open` events together. This is one slug for each 30 calls that the limit of `/v1/resolve-link` permits. After that, and until the minute is over:
-  - Each call of `/v1/resolve-link` gets HTTP `429`.
+- **Checks of keys at the same time:** Each check needs about 19 MiB of memory and one processor. When a replica makes its largest number of checks, the next 100 wait for up to 3 seconds. Requests with the same key wait together as one check. A request whose check does not get its turn receives HTTP `429` with `Retry-After: 10`, also with a correct key. A correct key in memory needs no check, so its requests do not wait.
+- **Reports at the same time:** A report counts for its tenant until the client has the complete answer. A request above the limit waits up to 10 seconds. At most 16 requests of a tenant can wait. Each other request gets HTTP `429`, and `Retry-After` says when the client can send it again. A stream waits for each count as long as necessary, and it does not end. If `Maximum Pool Size` in `ConnectionStrings:Postgres` is less than 14, a replica permits two reports fewer than this number, but at least one. Thus the background jobs always find a database connection.
+- **Exports at the same time:** An export keeps its place until the client has the complete file. The next export of the same tenant gets HTTP `429` at once. When other tenants use all places of the replica, a request waits up to 30 seconds. Then it also gets HTTP `429`. `Retry-After` says when the client can send it again. If `Kyberware:Persistence:MaxPoolSize` is less than 32, a replica permits one export of a tenant for each 4 connections, but at least one.
+- **End of an export:** The control plane closes the connection in the cases below. The client then gets an error and not a complete file. Correct the cause, and start the export again.
+  - The client is too slow. After the first 30 seconds, it must take at least 64 KiB per second on average. The time of the database queries does not count.
+  - A statistics export takes longer than 15 minutes, or an export of a tenant takes longer than 30 minutes.
+  - The key is revoked or expired, the token of a person is expired, or the tenant is not active. The control plane checks this at least every 30 seconds.
+  - An error occurs, for example when the connection to the database breaks.
+- **Unknown slugs, on the SDK routes:** A slug on one of your domains is unknown when no short link has it. It is also unknown when its short link is switched off, has not started, has ended, or is in quarantine. A network can name 20 different ones in one minute, in calls of `/v1/resolve-link` and `/v1/login-hints` and in `link_open` events together. This is one slug for each 30 calls that the limit of `/v1/resolve-link` permits. All clients of a tenant without a public address share 20 times this number, that is 400. The same slug counts one time, also when many people open the same ended short link. After these slugs, and until the minute is over:
+  - Each call of `/v1/resolve-link` gets HTTP `429`, and so does each call of `/v1/login-hints` that needs its `url`.
   - `/v1/events` stores each `link_open` as usual, but makes no `direct_open` attribution from it. The statistics count a direct open only by its attribution, so they do not have these opens.
-- **Large requests of the SDKs:** A request with many events can have a body of up to 1 MiB. For the limit of a network, it counts as at least one event for each 10 KiB. A replica takes at most 32 requests with a body of more than 128 KiB at the same time, because they need much memory. From one network with a public address, it takes at most 4 of them. The next ones get HTTP `429`, and the SDKs send them again some seconds later. A normal request is much smaller.
-- **Proxy:** The services must see the real address of each client. Configure the forwarded headers of each proxy in front of them. Without these headers, all clients share the network of the proxy. With Helm, `edge.config.network.forwardLimit` is the number of these proxies, and the Ingress controller is one of them.
-- **Your own server that relays the calls of the SDKs:** All its users share one network. Raise the last three limits together. The limit for the checks of a key can stay: every 60 seconds, each replica checks the SDK key again, and one check is enough for all users. But each request with a revoked SDK key needs a check. If many users still have a version of your app with such a key, also raise `Kyberware:RateLimits:AuthAttemptBurst` and `Kyberware:RateLimits:AuthAttemptsPerMinute`.
-- **Replicas:** With Valkey, all replicas count together. Without Valkey, each replica counts for itself. The limits of bulk imports, of statistics streams, and of large requests always apply to each replica.
+- **Large requests of the SDKs:** A request with many events can have a body of up to 1 MiB. For the limit of a network, it counts as at least one event for each 10 KiB. A replica takes at most 32 requests with a body of more than 128 KiB at the same time, because they need much memory. From one network, it takes at most 4 of them. From all clients of a tenant without a public address together, it takes at most 8. The next ones get HTTP `429`, and the SDKs send them again some seconds later. A normal request is much smaller.
+- **Proxy:** The services must see the public address of each client. Configure the forwarded headers of each proxy in front of them. Without these headers, all clients share the network of the proxy. On the SDK routes, all clients of a tenant without a public address share their limits, because a private address says nothing about the client. They share 20 times the last three limits, 20 times the unknown slugs, and 8 places for large requests. For each other limit of these routes, they count as one network. Thus one client can cause HTTP `429` for all others, and only their public addresses prevent this. The control plane writes one warning into its log when such a request arrives ([Messages in a Log](#messages-in-a-log)). With Helm, `edge.config.network.forwardLimit` is the number of these proxies, and the Ingress controller is one of them.
+- **Your own server that relays the calls of the SDKs:** All its users share the limits of one network. If the server has a private address, they share 20 times the last three limits. Raise these three limits together. The limit for the checks of a key can stay: every 60 seconds, each replica checks the SDK key again, and one check is enough for all users. But each request with a revoked SDK key needs a check. If many users still have a version of your app with such a key, also raise `Kyberware:RateLimits:AuthAttemptBurst` and `Kyberware:RateLimits:AuthAttemptsPerMinute`.
+- **Replicas:** With Valkey, all replicas count together. Without Valkey, each replica counts for itself. The limits of bulk imports, of statistics streams, of reports and exports, of large requests, and of checks at the same time always apply to each replica.
 
 ### Webhook Signing Keys
 
-The control plane signs each webhook delivery with an Ed25519 key (`v2` in the `Kyberware-Signature` header). A receiver checks this signature with the public key from `https://<your-domain>/.well-known/jwks.json`.
+The header `Kyberware-Signature` of each webhook delivery has two signatures. A receiver must check one of them:
 
-The control plane replaces the key every 90 days. The new key is in the document one day before it signs. The old key stays in the document for 7 days after its last signature. To change these periods, set `KYBERWARE_KEY_ROTATION_DAYS` and `KYBERWARE_KEY_OVERLAP_DAYS` in `deploy/.env`, or `control.config.keyRotationDays` and `control.config.keyOverlapDays` in the Helm values.
+| Part | Algorithm and key | Signed bytes |
+|---|---|---|
+| `v1` | HMAC-SHA-256 with the signing secret of the webhook. Decode the secret from base64 first. | `<t>.<body>` |
+| `v2` | Ed25519. The public key is in `https://<your-domain>/.well-known/jwks.json`. | `<t>.<webhook ID>.<body>` |
+
+- **`<t>`:** The value of the part `t`. Refuse a delivery with a `t` that is more than 5 minutes old.
+- **`<webhook ID>`:** The `id` in the answer to `POST /api/v1/webhooks`, in the same form: lower case, with hyphens. For a webhook that you already have, `kyberware webhooks list --json` shows it.
+- **`<body>`:** The bytes of the body as they arrive. Do not parse and write the JSON first.
+
+> **WARNING — Forged Events:** All tenants of an installation share the key of `v2`. Only the webhook ID says that a delivery is for you. Store the ID when you create the webhook, and use the stored one for the check. Never take an ID from the request. This includes `subscription_id` of a test event.
+
+For example, `v2` of a delivery signs these bytes:
+
+```text
+1767225600.0193a7c2-9f53-7d84-bf61-3a7c2d5e8f17.{"event":"link.created","id":"…","occurred_at":"…","data":{…}}
+```
+
+This Python function checks `v2`. It needs the package `cryptography`:
+
+```python
+import base64, time
+from cryptography.exceptions import InvalidSignature
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PublicKey
+
+def is_from_kyberware(header: str, body: bytes, webhook_id: str, jwks: dict) -> bool:
+    parts = dict(part.strip().split("=", 1) for part in header.split(",") if "=" in part)
+    key = next((key for key in jwks["keys"] if key["kid"] == parts.get("kid") and key["alg"] == "Ed25519"), None)
+    try:
+        if key is None or abs(time.time() - int(parts["t"])) > 300:
+            return False
+        public = Ed25519PublicKey.from_public_bytes(base64.urlsafe_b64decode(key["x"] + "="))
+        public.verify(base64.b64decode(parts["v2"]), f"{parts['t']}.{webhook_id}.".encode() + body)
+        return True
+    except (InvalidSignature, KeyError, ValueError):
+        return False
+```
+
+The control plane replaces the key of `v2` every 90 days. The new key is in the document one day before it signs. The old key stays in the document for 7 days after its last signature. To change these periods, set `KYBERWARE_KEY_ROTATION_DAYS` and `KYBERWARE_KEY_OVERLAP_DAYS` in `deploy/.env`, or `control.config.keyRotationDays` and `control.config.keyOverlapDays` in the Helm values.
 
 To stop the rotation, set `Kyberware__Workers__KeyRotation__Enabled` to `"false"` for `kyberware-control` ([Change a Setting](#change-a-setting)). Do this before a new key is in the document, because such a key still replaces the old one.
 
@@ -1055,10 +1131,12 @@ First find the service that does not work, and read its log ([Check the State](#
 | No domain answers, and `docker compose ps -a` shows that `caddy` starts again and again. | `deploy/Caddyfile` has a mistake. | Do steps 3 and 4 for Docker Compose in [Add a Custom Domain](#add-a-custom-domain). Step 3 names the mistake. |
 | The API and the short links that are not in a cache return HTTP `503`. `/readyz` shows `database: Degraded`. | PostgreSQL does not answer, or the role of the edge nodes has no rights. | Run `docker compose logs postgres`, and then `docker compose up -d postgres`. If the log of the edge nodes has `permission denied`, see the next table. |
 | Country rules do not match, and `/readyz` shows `resolve: Degraded`. | An edge node has no GeoIP database at `KYBERWARE_GEOIP_PATH`. | Look for `Geographic database` in the log of the edge nodes. If the control plane downloads the file, look for `geoip-update` in its log. |
-| All short links return HTTP `404`, but only for some visitors. | Their network opened too many slugs that do not exist ([Rate Limits](#rate-limits)). | Wait 15 minutes. If this occurs frequently, make sure that the edge nodes see the real address of each visitor. |
+| All short links of a domain return HTTP `404`, but only for some visitors. | Their address, or the addresses of their network together, opened too many slugs that do not exist ([Rate Limits](#rate-limits)). | Wait 15 minutes. If this occurs frequently, make sure that the edge nodes see the real address of each visitor. |
 | The consent form of the interstitial (`POST /_dl/consent`) fails. | Valkey does not answer. | Run `docker compose logs valkey`, and then `docker compose up -d valkey`. |
 | Universal Links or App Links do not open the app. | Apple and Google do not trust the certificate, for example with `KYBERWARE_TLS=internal`. | Set `KYBERWARE_TLS` to your e-mail address, and use a public custom domain. Then run `kyberware domains verify <domain>`. |
-| SDK requests return HTTP `429`. | All clients share the network of a proxy or of your own server. | See the last points of [Rate Limits](#rate-limits). |
+| SDK requests return HTTP `429`. | All clients share the network of a proxy or of your own server, or the control plane sees no public address. | See the points "Proxy" and "Your own server" of [Rate Limits](#rate-limits). |
+| The server says `The host does not resolve, or not all of its addresses are public`, but the host has a DNS record. | The DNS server of the control plane gives an internal address for this host, or it does not know the host. | Look for `is not a permitted destination` in the log of the control plane. This line has the reason and the addresses. Then correct the DNS record. |
+| Visitors with IPv6 share one limit, or their country is not known, with Docker Compose. | The domain has an AAAA record, but the network of the Compose file has only IPv4. The services see the address of the Docker gateway. | Remove the AAAA record of the domain. |
 | `kyberware domains verify localhost` fails. | `localhost` is an internal name. | No action is necessary on your own computer. |
 | `kyberware links qr <link>` fails with the Quick Start. | This stack serves the edge node over HTTP on port `8080`. | Add `--edge-url http://localhost:8080`. |
 
@@ -1068,14 +1146,19 @@ First find the service that does not work, and read its log ([Check the State](#
 |---|---|---|
 | Edge node, control plane | `has a new name since 1.0.0-b1` | A setting has its old name, and its value is not the default. Give the new name in the message the same value. Then you can remove the old name. |
 | Edge node, control plane | `Kyberware:Crypto:Keys` | A variable of your own signing key is not correct, and the message names it ([Correct Your Own Signing Key](#correct-your-own-signing-key)). |
+| Edge node | `has memory for` | The GeoIP database is too large for the memory of the edge node. Increase `KYBERWARE_EDGE_MEMORY`, or `edge.resources.limits.memory` with Helm, by two times the size of the file. |
 | Edge node | `permission denied for table links` | Run `docker compose run --rm migrate` or `helm upgrade`. The migration gives the role of the edge nodes its rights. |
 | `migrate` | `ConnectionStrings__PostgresControl` or `ConnectionStrings__PostgresEdge` | A role has no name or no password, its password is wrong, or it does not exist on an external server. Set the name and the password of both roles in `deploy/.env` ([Database Roles](#database-roles)). |
 | `migrate` | `password authentication failed for user "kyberware"` | `POSTGRES_PASSWORD` is not the password in PostgreSQL ([Change a Password](#change-a-password)). |
 | `migrate` | `WARNING: The role` | [Warnings of the Migration](#warnings-of-the-migration) |
+| Control plane | `could not check a key in time` | Too many different keys needed a check at the same time ([Rate Limits](#rate-limits)). If this occurs without an attack, give the control plane more processors or more replicas. |
+| `migrate` | `because this belongs to the role` | [Objects of a Service](#objects-of-a-service) |
 | Control plane | `Kyberware:Workers:GeoIpUpdate` | A setting of the GeoIP refresh is absent or not valid. The text after it names the setting: `DatabasePath` is `KYBERWARE_GEOIP_PATH`. Correct it, and then run `docker compose up -d` or `helm upgrade`. |
+| Control plane | `came from an address that is not public` (event ID 5304) | All clients of a tenant without a public address share 20 times the limits of one network, so one client can cause HTTP `429` for all others. If a proxy is in front of the control plane, configure its forwarded headers ("Proxy" in [Rate Limits](#rate-limits)). For your own server in a private network, see "Your own server" there. With the Quick Start, this message is normal. |
 | Control plane | `answered 401` | The account ID or the license key of the GeoIP source is wrong. |
 | Control plane | `cannot write to` | The path of the GeoIP database is not in the volume `geoip_data`. |
-| Control plane | `permitted target` | The GeoIP source has an internal address. For your own mirror, set `KYBERWARE_GEOIP_ALLOW_PRIVATE_SOURCE=true`. |
+| Control plane | `is not a permitted destination` | A short link, a webhook, a domain, or the GeoIP source has this host. The line says that the host does not resolve, or it names the addresses. Correct the DNS record of the host. The answer to the tenant does not say which of the two it is. |
+| Control plane | `permitted target`, or `is not a permitted destination` with the host of the GeoIP source | The GeoIP source has an internal address. For your own mirror, set `KYBERWARE_GEOIP_ALLOW_PRIVATE_SOURCE=true`. |
 
 ### The Bootstrap Owner Key Does Not Sign In
 
@@ -1117,7 +1200,7 @@ Each tenant has a consent mode. It decides what Kyberware stores about visitors 
 
 [docs/arch.md](docs/arch.md#3-main-data-flows) has the full list of the data.
 
-The rate limits work in each consent mode. They use the network or the IP address of a request, its `install_id`, and the slugs that do not exist. They keep these values only in memory or in Valkey, for one hour at most by default.
+The rate limits work in each consent mode. They use the network or the IP address of a request, its `install_id`, and the unknown slugs. They keep these values only in memory or in Valkey, for one hour at most by default.
 
 **How to set the consent mode:**
 
@@ -1276,7 +1359,7 @@ Your webhook endpoints, a ClickHouse server, and earlier exports can have copies
 
 | Platform | Package | Minimum version | Guide |
 |---|---|---|---|
-| **Web** | `@kyberware/web` | ES2020. The build for a script tag has less than 10 kB (gzip). | [sdk/web/README.md](sdk/web/README.md) |
+| **Web** | `@magors/kyberware-web` | ES2020. The build for a script tag has less than 10 kB (gzip). | [sdk/web/README.md](sdk/web/README.md) |
 | **Android** | `net.kyberware:kyberware-sdk` | Android 7.0 (API 24) | [sdk/android/README.md](sdk/android/README.md) |
 | **iOS** | `KyberwareSDK` (SwiftPM) | iOS 15.0, Swift 6 | [sdk/ios/README.md](sdk/ios/README.md) |
 

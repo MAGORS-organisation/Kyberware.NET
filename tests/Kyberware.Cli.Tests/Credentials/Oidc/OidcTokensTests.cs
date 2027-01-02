@@ -62,7 +62,7 @@ public sealed class OidcTokensTests
                 + " tokens.",
             error.Message);
         Assert.Equal(
-            "Ask the identity provider's administrator to issue JWT access tokens for the audience kyberware-api (some providers do"
+            "Ask the identity provider's administrator to issue JWT access tokens for the audience https://go.example.test (some providers do"
                 + " that only when an API with that identifier is registered).",
             error.Hint);
     }

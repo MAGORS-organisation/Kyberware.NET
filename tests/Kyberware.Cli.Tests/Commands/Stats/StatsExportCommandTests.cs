@@ -488,7 +488,7 @@ public sealed class StatsExportCommandTests
     }
 
     [Fact]
-    public async Task A_rate_limited_export_is_not_sent_again()
+    public async Task A_rate_limited_export_is_sent_again_after_the_wait()
     {
         using CliHarness cli = StatsFixtures.Harness();
         await cli.SeedSignedInAsync();
@@ -501,10 +501,11 @@ public sealed class StatsExportCommandTests
 
         int exit = await cli.RunAsync("stats", "export", "-o", path);
 
-        Assert.Equal(ExitCodes.ServerError, exit);
-        Assert.Single(cli.Requests);
-        Assert.Empty(cli.Delays);
-        Assert.False(File.Exists(path));
+        Assert.Equal(ExitCodes.Success, exit);
+        Assert.Equal(2, cli.Requests.Count);
+        Assert.Equal(cli.Requests[0].Uri, cli.Requests[1].Uri);
+        Assert.Equal([TimeSpan.FromSeconds(2)], cli.Delays);
+        Assert.Equal(TimeSeriesBody, File.ReadAllBytes(path));
     }
 
     [Fact]

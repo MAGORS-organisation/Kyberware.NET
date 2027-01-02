@@ -72,6 +72,7 @@ public static class WebhookServiceCollectionExtensions
         services.AddSingleton<IJwksContributor>(
             static provider => provider.GetRequiredService<WebhookSigningKeys>());
 
+        services.AddPublicHostResolver();
         services.AddHttpClient(WebhookDispatcher.HttpClientName, static client =>
         {
             client.DefaultRequestHeaders.UserAgent.ParseAdd("kyberware-control/1.0 (+https://kyberware.net)");
@@ -87,6 +88,7 @@ public static class WebhookServiceCollectionExtensions
 
             return PublicEndpointGuard.CreateHandler(
                 TimeSpan.FromSeconds(options.ConnectTimeoutSeconds),
+                provider.GetRequiredService<PublicHostResolver>(),
                 options.AllowPrivateDestinations);
         });
 

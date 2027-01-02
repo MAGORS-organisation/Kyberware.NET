@@ -35,7 +35,7 @@ internal sealed class EdgeRequestLimiter : PartitionedRateLimiter<HttpContext>
     /// <summary>Creates the limiter.</summary>
     /// <param name="options">The limits.</param>
     /// <param name="hasher">Reduces an address to its network.</param>
-    /// <param name="guard">Asks for the shadow ban in the same round trip.</param>
+    /// <param name="guard">Asks for the shadow bans in the same round trip.</param>
     /// <param name="valkey">The shared counters.</param>
     public EdgeRequestLimiter(
         EdgeRateLimitOptions options,

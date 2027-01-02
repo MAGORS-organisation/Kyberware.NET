@@ -137,8 +137,73 @@ public sealed class ResolveLinkLimitTests(KyberwareInfrastructureFixture infrast
         Assert.Equal((1, 0), await SendOpensAsync(client, key, "install", $"https://{host}/campaign"));
     }
 
+    /// <summary>
+    /// The answer about a link that nobody can open is the one about a slug that does not exist. So it takes the same place in the
+    /// budget, in each of the three routes, and the audience of one ended campaign costs its network one place.
+    /// </summary>
+    [RequiresDockerTheory]
+    [InlineData("old")]
+    [InlineData("switched-off")]
+    [InlineData("not-started")]
+    [InlineData("quarantined")]
+    [InlineData("never-existed")]
+    public async Task ALinkThatNobodyCanOpen_CostsAsMuchAsASlugThatDoesNotExist(string slug)
+    {
+        // 60 / 30 = 2 unknown slugs.
+        (HttpClient client, ControlCredentials key, string host) = await SeedAsync(limit: 60);
+        Guid domainId = await Sql.ScalarAsync<Guid>(Database.DataSource, "SELECT id FROM domains WHERE host = $1", [host], Ct);
+        _ = await TestSeed.LinkAsync(Database, key.TenantId, domainId, "switched-off", "https://example.test/", isActive: false, cancellationToken: Ct);
+        _ = await TestSeed.LinkAsync(
+            Database, key.TenantId, domainId, "not-started", "https://example.test/", startsAt: DateTimeOffset.UtcNow.AddDays(1), cancellationToken: Ct);
+        _ = await TestSeed.LinkAsync(
+            Database, key.TenantId, domainId, "quarantined", "https://example.test/", quarantinedAt: DateTimeOffset.UtcNow, cancellationToken: Ct);
+
+        foreach ((int route, string address) in new[] { (0, "8.8.8.8"), (1, "9.9.9.9"), (2, "1.1.1.1") })
+        {
+            _ = client.DefaultRequestHeaders.Remove(AddressOfTheRequest.Header);
+            client.DefaultRequestHeaders.Add(AddressOfTheRequest.Header, address);
+
+            for (int i = 0; i < 3; i++)
+            {
+                await NameAsync(route, $"install-{route}-{i}");
+            }
+
+            Assert.Equal(
+                [HttpStatusCode.OK, HttpStatusCode.OK, HttpStatusCode.TooManyRequests],
+                await AskAsync(client, key, 3, i => ($"https://{host}/{(i == 1 ? "guess" : "campaign")}", $"install-{route}-ask-{i}")));
+            Assert.Equal(HttpStatusCode.TooManyRequests, await HintAsync("campaign"));
+        }
+
+        async Task NameAsync(int route, string installId)
+        {
+            switch (route)
+            {
+                case 0:
+                    Assert.Equal([HttpStatusCode.OK], await AskAsync(client, key, 1, _ => ($"https://{host}/{slug}", installId)));
+                    break;
+                case 1:
+                    Assert.Equal((1, 0), await SendOpensAsync(client, key, installId, $"https://{host}/{slug}"));
+                    break;
+                default:
+                    Assert.Equal(HttpStatusCode.NotFound, await HintAsync(slug));
+                    break;
+            }
+        }
+
+        async Task<HttpStatusCode> HintAsync(string named)
+        {
+            using HttpResponseMessage response = await key.PostRawAsync(
+                client,
+                "/v1/login-hints",
+                $$$"""{"login_key": "account", "url": "https://{{{host}}}/{{{named}}}", "consent": {"analytics": true, "attribution": true}}""",
+                Ct);
+
+            return response.StatusCode;
+        }
+    }
+
     [RequiresDockerFact]
-    public async Task ALinkThatExpired_TheHostOfSomebodyElse_AndADomainThatIsSwitchedOff_AreNoGuess()
+    public async Task TheHostOfSomebodyElse_AndADomainThatIsSwitchedOff_AreNoGuess()
     {
         (HttpClient client, ControlCredentials key, string host) = await SeedAsync(limit: 60);
         string switchedOff = TestSeed.UniqueHost("resolve-link-off");
@@ -157,14 +222,39 @@ public sealed class ResolveLinkLimitTests(KyberwareInfrastructureFixture infrast
     }
 
     /// <summary>
-    /// A private address is a proxy whose headers the control plane does not trust. All clients of the installation would
-    /// share its limits.
+    /// A private address is a proxy whose headers the control plane does not trust, or a relay. It says nothing about the client,
+    /// so all these clients of a tenant share 20 times the budget of one network. A client with a public address has its own.
     /// </summary>
     [RequiresDockerFact]
-    public async Task APrivateAddress_HasNoLimit()
+    public async Task ThePrivateAddresses_ShareTwentyTimesTheBudgetOfOneNetwork()
     {
-        // 30 / 30 = 1 unknown slug.
+        // 30 / 30 = 1 unknown slug for one network.
         (HttpClient client, ControlCredentials key, string host) = await SeedAsync(limit: 30);
+
+        Assert.Equal(10, await CountAnswersAsync("172.28.0.5", 10));
+        Assert.Equal(10, await CountAnswersAsync("10.7.7.7", 12));
+        Assert.Equal(0, await CountAnswersAsync("::ffff:192.168.1.10", 1));
+        Assert.Equal((1, 0), await SendOpensAsync(client, key, "install", $"https://{host}/campaign"));
+        Assert.False(await IsMatchedAsync(client, key, "install"));
+
+        // The addresses for documentation, for example 203.0.113.7, are not public.
+        Assert.Equal(1, await CountAnswersAsync("8.8.8.8", 2));
+
+        async Task<int> CountAnswersAsync(string address, int slugs)
+        {
+            _ = client.DefaultRequestHeaders.Remove(AddressOfTheRequest.Header);
+            client.DefaultRequestHeaders.Add(AddressOfTheRequest.Header, address);
+
+            return (await AskAsync(client, key, slugs, i => ($"https://{host}/{Guid.NewGuid():N}", $"install-{address.Replace(':', '-')}-{i}")))
+                .Count(HttpStatusCode.OK);
+        }
+    }
+
+    /// <summary>A relay in a private network has many users behind one address, and its operator can switch a limit off.</summary>
+    [RequiresDockerFact]
+    public async Task Zero_SwitchesTheLimitOff_AlsoForAPrivateAddress()
+    {
+        (HttpClient client, ControlCredentials key, string host) = await SeedAsync(limit: 0);
         client.DefaultRequestHeaders.Add(AddressOfTheRequest.Header, "172.28.0.5");
 
         List<HttpStatusCode> answers = await AskAsync(client, key, 40, i => ($"https://{host}/guess-{i}", $"install-{i}"));
@@ -172,13 +262,6 @@ public sealed class ResolveLinkLimitTests(KyberwareInfrastructureFixture infrast
         Assert.All(answers, static answer => Assert.Equal(HttpStatusCode.OK, answer));
         Assert.Equal((100, 0), await SendOpensAsync(client, key, "install", Guesses(host, campaignAt: 99)));
         Assert.True(await IsMatchedAsync(client, key, "install"));
-
-        // The same calls from a public address. The addresses for documentation, for example 203.0.113.7, are not public.
-        _ = client.DefaultRequestHeaders.Remove(AddressOfTheRequest.Header);
-        client.DefaultRequestHeaders.Add(AddressOfTheRequest.Header, "8.8.8.8");
-        Assert.Equal(
-            [HttpStatusCode.OK, HttpStatusCode.TooManyRequests],
-            await AskAsync(client, key, 2, i => ($"https://{host}/guess-{i}", $"install-{i}")));
     }
 
     /// <summary>Asks for one slug after the other. A refusal says when the client can try again.</summary>

@@ -17,7 +17,7 @@ namespace Kyberware.Cli.Commands.Domains;
 /// <para>
 /// A member is sent only when it differs from the domain's current value; a request with nothing left
 /// to send is not made. <c>is_active</c> in particular is sent only when it changes: while the server
-/// requires DNS ownership it refuses <c>is_active: true</c> for every unverified domain, active ones too.
+/// requires DNS ownership it refuses <c>is_active: true</c> for an unverified domain that is switched off.
 /// </para>
 /// <para>
 /// <c>--default</c> also clears every other default domain, after the new default is written; on a

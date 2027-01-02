@@ -25,8 +25,11 @@ internal static partial class DeliveryText
     /// <summary>The connect-time guard's refusal of an internal host name.</summary>
     private const string InternalHost = "The destination host is an internal name and is never a permitted target.";
 
-    /// <summary>The connect-time guard's refusal of a host with no permitted address.</summary>
-    private const string NoPublicAddress = "The destination resolves only to addresses that are not permitted targets.";
+    /// <summary>
+    /// The connect-time guard's refusal of a host with no permitted address. The server says the same about a host that does
+    /// not resolve.
+    /// </summary>
+    private const string NoPublicAddress = "The host does not resolve, or not all of its addresses are public.";
 
     /// <summary>The cell of an absent value.</summary>
     private const string None = "-";
@@ -42,7 +45,10 @@ internal static partial class DeliveryText
         ("The subscription secret could not be decrypted; the delivery was not sent.", "the server cannot read the webhook's secret", false),
         ("The destination URL is not a permitted target.", "the server's rules no longer allow this address", false),
         (InternalHost, "the host is an internal name, which the server refuses", true),
-        (NoPublicAddress, "the host has no public address, so the server refuses it", true),
+        (NoPublicAddress, "the host does not resolve, or it has no public address", true),
+
+        // The text of 1.0.0-a3, in a delivery that is stored since then.
+        ("The destination resolves only to addresses that are not permitted targets.", "the host has no public address, so the server refuses it", true),
     ];
 
     /// <summary>
@@ -90,8 +96,8 @@ internal static partial class DeliveryText
     }
 
     /// <summary>
-    /// Whether an error is a refusal of the server's connect-time guard: the host is an internal name, or it has
-    /// no permitted address. The endpoint was then never contacted, and only a public address helps.
+    /// Whether an error is a refusal of the server's connect-time guard: the host is an internal name, does not
+    /// resolve, or has no permitted address. The endpoint was then never contacted, and only a public address helps.
     /// </summary>
     /// <param name="error">The server's error text, or <see langword="null"/>.</param>
     /// <returns><see langword="true"/> for one of the two guard texts, with or without the host and port after it.</returns>

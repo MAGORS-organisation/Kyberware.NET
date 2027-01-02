@@ -15,7 +15,7 @@ namespace Kyberware.IntegrationTests.Infrastructure;
 /// </remarks>
 public sealed class PublishedTxtRecords : IDnsTxtResolver
 {
-    private readonly ConcurrentDictionary<string, string> _records = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, string[]> _records = new(StringComparer.Ordinal);
 
     /// <summary>What happens while a control plane waits for the answer of DNS.</summary>
     public Func<Task>? DuringLookup { get; set; }
@@ -28,7 +28,7 @@ public sealed class PublishedTxtRecords : IDnsTxtResolver
     public string Publish(IServiceProvider services, Guid tenantId, string host)
     {
         string value = services.GetRequiredService<DomainOwnershipVerifier>().GetExpectedTxtValue(tenantId, host);
-        _records[DomainOwnershipVerifier.GetTxtHost(host)] = value;
+        _ = _records.AddOrUpdate(DomainOwnershipVerifier.GetTxtHost(host), [value], (_, others) => [.. others, value]);
 
         return value;
     }
@@ -42,6 +42,6 @@ public sealed class PublishedTxtRecords : IDnsTxtResolver
             await change();
         }
 
-        return _records.TryGetValue(hostName, out string? value) ? [value] : [];
+        return _records.TryGetValue(hostName, out string[]? values) ? values : [];
     }
 }

@@ -56,6 +56,28 @@ management API. The steps are for an upgrade from `1.0.0-a3`. From `1.0.0-a2`, a
   node calculate the public key from `PrivateKey`, and they do not start anymore when the two do not belong together.
 - **Helm:** if an `extra` map of your values sets `Kyberware__RateLimits__ResolvePerNetworkPerMinute` or
   `Kyberware__RateLimits__EventsPerNetworkPerMinute`, move the value to `control.config.rateLimits`.
+- **Bundled Valkey of the Helm chart (`valkey.enabled=true`):** set `valkey.auth.password` in your values file, for
+  example to the output of `openssl rand -hex 24`. A comma and white space are not permitted. Without a password,
+  `helm upgrade` stops with a message and changes nothing.
+  - If you use `secrets.existingSecret`, also change the connection string in your Secret. Its key is
+    `valkey-connection-string` by default. The value is `<release>-valkey-primary:6379,password=<the same password>`.
+  - To keep a Valkey without a password, set `valkey.auth.enabled` to `false`. Do this only in a cluster in which you
+    trust each pod.
+- **Proof of new domains, with more than one tenant:** `KYBERWARE_REQUIRE_DOMAIN_OWNERSHIP_VERIFICATION` (Helm
+  `control.config.requireDomainOwnershipVerification`) is empty by default now. A new domain then needs a DNS TXT record
+  as soon as the installation has more than one tenant. Look for the old default `false` in `deploy/.env` and in your Helm
+  values, and remove it. If you keep `false`, no domain needs the record, and a tenant can register the free host of a
+  different tenant. An installation with one tenant needs no step.
+- **Single sign-on, `KYBERWARE_OIDC_AUDIENCE` (Helm `control.config.oidc.audience`):** the new CLI client asks each user a
+  question if this value is not the address that the user gives with `--server`.
+  - If your identity provider permits it, set the value to this address, for example `https://kyberware.example.com`.
+    Change the audience at the identity provider at the same time. Each user must then sign in again.
+  - Otherwise, for example with Microsoft Entra ID, keep the value and give it to your users. See [What the Identity
+    Provider Needs](docs/cli.md#what-the-identity-provider-needs).
+- **Memory of the edge nodes with a GeoIP database:** if your GeoIP database has more than 80 MiB, compare its size with
+  the memory limit of the edge nodes. The limit must be 384 MiB and two times the size of the file. The settings are
+  `KYBERWARE_EDGE_MEMORY`, and `edge.resources.limits.memory` with Helm. With less memory, an edge node can refuse the
+  next refresh of the file, or the file itself. See "GeoIP database that is too large" in the section Security.
 - **Limits of the edge nodes and of the management API:** compare them with your traffic, also if you have only
   one replica. With Valkey, one network and one API key now get the configured limit. Before, one replica
   permitted it two times, and each further replica permitted it one time more. See "exact rate limits" in the
@@ -64,27 +86,42 @@ management API. The steps are for an upgrade from `1.0.0-a3`. From `1.0.0-a2`, a
   control plane does not start, and its log names the setting. `Kyberware:RateLimits:EventsPerNetworkPerMinute` must be
   `0` or at least as large. With a smaller value, an Android app or an iOS app with more waiting events could not send
   any of them.
-- **Your own server that relays calls of the SDKs:** `/v1/resolve-link` now has a limit for each network, as
-  `/v1/resolve` and `/v1/events` have. Raise the three limits together. See "limits for each caller network"
-  in the section Added.
+- **Public address of the clients:** make sure that the control plane sees the public address of each client of the SDKs.
+  The limits of `/v1/resolve`, `/v1/resolve-link`, and `/v1/events` now also apply to clients without a public address.
+  All these clients of a tenant share 20 times the limits of one network. With a wrong configuration, one client can use
+  these limits up, and all others then get HTTP `429`.
+  - Each proxy in front of the control plane must send `X-Forwarded-For`, and `Kyberware:Control:Network` must trust it.
+    `deploy/docker-compose.yml` and the Helm chart have these settings for their own proxy. If you have one more proxy,
+    see "Proxy" in [Rate Limits](README.md#rate-limits).
+  - With Docker Compose, your domains must have no AAAA record. The network of the Compose file has only IPv4, so the
+    services see each visitor with IPv6 as the Docker gateway.
+- **Your own server that relays calls of the SDKs:** `/v1/resolve-link` now has a limit for each network, as `/v1/resolve`
+  and `/v1/events` have. The three limits now also apply to a server with a private address, which gets 20 times their
+  values. If this is not sufficient for all your users, raise the three limits together. See "limits for each caller
+  network" in the section Added.
 - **Proxy in front of the control plane:** if your proxy removes answer headers that it does not know, let
   `Kyberware-Api-Version` pass. The CLI client needs this header. If your proxy limits the size of a request, permit 64
   MiB for the path `/api/v1/links/bulk`. For ingress-nginx, the Helm chart does this (see "large bulk imports" in the
   section Fixed). If you made an Ingress of your own for this path, remove it before the upgrade, because ingress-nginx
   refuses a second one for the same host and path.
-- **A PostgreSQL role of your own for the control plane:** do this step only if `kyberware-control` signs in
-  to PostgreSQL with a different role than `migrate`. The control plane made the analytics tables, so they
-  belong to this role, and the database migration ends with an error that has the words `must be owner of` or
-  `REASSIGN OWNED BY`.
+- **A PostgreSQL role of your own for the control plane:** do this step only if `kyberware-control` signs in to PostgreSQL
+  with a different role than `migrate`. The control plane made the analytics tables, so they belong to this role, and the
+  database migration ends with an error that has the words `must be owner of` or `because this belongs to the role`.
   1. Name the role in the configuration, as "Database Roles" in `README.md` describes: the migration gives the
      control plane its rights only when it knows the role.
-  2. Immediately before the upgrade, sign in to the database of Kyberware as a superuser, and run
-     `REASSIGN OWNED BY <role of the control plane> TO <role of migrate>;`. If your managed service has no
-     superuser, use an administrator, and first run
+  2. Immediately before the upgrade, sign in to the database of Kyberware as a superuser. List everything that the role of
+     the control plane owns, with the two `SELECT` statements of [Objects of a Service](README.md#objects-of-a-service).
+     Do not omit the `SET search_path` in front of them.
+  3. Look for an object in the two lists that `1.0.0-a3` did not make. The control plane of `1.0.0-a3` made no rule, and
+     only these objects: the tables `click_rollup_*`, `install_rollup_*`, `attribution_quality_daily`,
+     `analytics_rollup_state`, and `analytics_retention_runs`, their sequences, and the function
+     `kyberware_platform_of(text, text)`. If you do not know a different object, look at it, and drop it.
+  4. Then run `REASSIGN OWNED BY <role of the control plane> TO <role of migrate>;`. It gives each object in the list to
+     the role of `migrate`. If your managed service has no superuser, use an administrator, and first run
      `GRANT <role of the control plane>, <role of migrate> TO CURRENT_USER;`.
-  3. If the role of the control plane is a member of the role of `migrate`, also run
-     `REVOKE <role of migrate> FROM <role of the control plane>;`. The migration refuses such a member, because it
-     can do everything that the role of `migrate` can do.
+  5. If the role of the control plane is a member of the role of `migrate`, also run
+     `REVOKE <role of migrate> FROM <role of the control plane>;`. The migration refuses such a member, because it can do
+     everything that the role of `migrate` can do.
 
 **Operators, during the upgrade:**
 
@@ -104,6 +141,12 @@ management API. The steps are for an upgrade from `1.0.0-a3`. From `1.0.0-a2`, a
 - **Bundled PostgreSQL of the Helm chart:** its pod restarts one time during the upgrade, because the chart
   adds a volume to it. Until PostgreSQL is ready again, the API and the short links that are not in a cache do
   not answer.
+- **Bundled Valkey of the Helm chart:** its pod restarts one time, because it gets a password. Its cache is empty after
+  that, and the services fill it again.
+  - While the pods change, some of them cannot sign in to Valkey. They then work as during an outage of Valkey: the short
+    links continue to work, but the consent form of the interstitial does not.
+  - If your cluster applies network policies, only the edge and control pods of the release can then connect to Valkey. If
+    a pod of your own uses this Valkey, add it to `valkey.networkPolicy.extraIngress`.
 
 **Operators, after the upgrade:**
 
@@ -123,12 +166,39 @@ management API. The steps are for an upgrade from `1.0.0-a3`. From `1.0.0-a2`, a
     Fixed);
   - the metric `kyberware_attribution_rejected_total` with the label `outcome="network_rate_limited"`. It counts more
     requests now (see "`POST /v1/resolve-link`" in the section Changed);
-  - the log events of the control plane. The warnings 5904, 5905 (see "revoked keys" in the section Security), 5621 (see
-    "one tenant could stop a job for all tenants" in the section Security), and 6307 (see "daily partitions after a gap" in
-    the section Fixed) are new, and the events 6302, 6500, and 6501 do not exist anymore.
-- **Tools that read the audit log:** new entries of campaigns have the actions `campaign.created`, `campaign.updated`,
-  and `campaign.deleted`, and the subject type `campaign`. The stored entries keep the old names, for example
-  `template.created`.
+  - the log events of the control plane. The events 6302, 6500, and 6501 do not exist anymore. These warnings are new:
+    - 5304: see "clients without a public address" in the section Changed;
+    - 6210: see "end of an export" in the section Changed;
+    - 6307: see "daily partitions after a gap" in the section Fixed;
+    - 5621: see "one tenant could stop a job for all tenants" in the section Security;
+    - 5651: see "store URL of an application" in the section Security;
+    - 5904 and 5905: see "revoked keys" in the section Security;
+    - 5908: see "many keys at the same time" in the section Security;
+  - the log events of the edge nodes. The warning 1004 has a new text with the network and the host, because the ban is
+    for one address on this host. The warning 1018 is new: a complete network has a ban on a host.
+- **Address of the clients:** look for the warning 5304 (`came from an address that is not public`) in the log of the
+  control plane. If you have no server of your own that relays the calls, this warning means that the configuration of a
+  proxy is not complete. See "Proxy" in [Rate Limits](README.md#rate-limits). Each replica writes this warning one time
+  after its start, at the first such request.
+- **Tools that read the audit log:** new entries of campaigns have the actions `campaign.created`, `campaign.updated`, and
+  `campaign.deleted`, and the subject type `campaign`. The stored entries keep the old names, for example
+  `template.created`. The new action `app.store_url_removed` says that the nightly check removed a malicious store URL
+  from an application. The entry has the URL.
+- **Domains that nobody verified, with more than one tenant:** an active domain stays active. But a tenant whose DNS TXT
+  record proves the host can now take it, also from an active domain. Tell the owners of your tenants to protect their
+  domains: `kyberware domains get <domain>` shows the record, and `kyberware domains verify <domain>` checks it.
+  `kyberware domains list` shows `active, ownership not verified` for each domain without the proof.
+- **Domains with a host that starts with `www.`:** the control plane now removes each `www.` at the start of a host.
+  Before, a host with three or more of them kept at least one. The edge node does not serve such a domain anymore. Look
+  for these domains, and tell the tenants to register the host without `www.`:
+
+  ```sql
+  SELECT tenant_id, host::text FROM domains WHERE host::text LIKE 'www.%';
+  ```
+
+- **Your own daily job for the partitions:** if you have one, write both numbers in its two calls:
+  `kyberware_click_events_maintain(7, 180)` and `kyberware_sdk_events_maintain(7, 180)`. If you have different numbers,
+  keep them. A call without numbers still works, but see "database migration" in the section Security.
 - **Database roles (recommended):** an existing installation continues to use one PostgreSQL role for all
   services. Give the edge node and the control plane roles of their own, as "Database Roles" in `README.md`
   describes. A person who takes control of an edge node can then not read keys, installations or clicks, and
@@ -243,6 +313,23 @@ management API. The steps are for an upgrade from `1.0.0-a3`. From `1.0.0-a2`, a
   - `target_url` of a short link can be absent in an answer: when only its routing rules have a target. Before, it was an
     empty text.
   - `min_app_version` of an application is removed. A request with this member gets HTTP `400`.
+- **Clients that register or change applications:** expect HTTP `422` with the type `unsafe-target` from
+  `POST /api/v1/apps` and `PATCH /api/v1/apps/{id}`. The member `errors.store_url` has the reason. Before, a `store_url`
+  with a wrong syntax got HTTP `400`.
+- **Your own clients of `POST /api/v1/domains`:** read `is_active` in the answer. With more than one tenant, a new domain
+  is inactive until its DNS TXT record exists. Publish the record of `ownership_txt_host` and `ownership_txt_value`, and
+  then call `POST /api/v1/domains/{id}/verify-ownership`.
+- **Code `dns.private_address`:** the check of a domain (`POST /api/v1/domains/{id}/verify`) and `dns_codes` of the
+  webhook event `domain.verification_failed` do not have it anymore. Use `dns.unresolved`, which now means both cases.
+- **Many reports or exports at the same time:** let your client handle HTTP `429` of `GET /api/v1/analytics/*` and
+  `GET /api/v1/exports/tenant`. Wait for the number of seconds in `Retry-After`, and then send the request again. A tenant
+  can now have 4 reports, one statistics export, and one export of its data at the same time. See "limits for reports and
+  exports" in the section Changed.
+- **Your own client that downloads an export:** let it read the answer without long pauses, and delete a file whose
+  download broke off. The control plane now closes the connection to a client that takes less than 64 KiB per second on
+  average. See "end of an export" in the section Changed.
+- **Your own client of `GET /api/v1/analytics/stream`:** when a stream ends, connect again, and stop when the answer is
+  `401`. A stream now also ends when its key or token is not valid anymore, or when its tenant is not active.
 - **`null` in a `PATCH` of the management API:** `null` clears a member now. Before, it changed nothing. If a client of
   yours sends `null` for a member that must not change, leave the member out. Look at `consent_mode_override` of a
   domain first: `null` removes the stricter consent mode of the domain, and then the consent mode of the tenant
@@ -263,8 +350,9 @@ management API. The steps are for an upgrade from `1.0.0-a3`. From `1.0.0-a2`, a
   `LinkTemplateRequest`), and `LinkVersionResponse` (before: `LinkVersionSummary`). `IssueClaimCode` has the tag
   `Claim codes` (before: `SDK`).
 - **HTTP `429` in place of `401`:** when your network has no check of a key left, the management API and the SDK routes
-  answer with `429` now. Nobody checked the key, so it can be correct. Wait for the number of seconds in `Retry-After`,
-  and then send the request again with the same key.
+  answer with `429` now. They do the same when the control plane checks too many different keys at the same time. Nobody
+  checked the key, so it can be correct. Wait for the number of seconds in `Retry-After` (60 or 10), and then send the
+  request again with the same key.
 - **Your own client of `POST /v1/resolve`:** if a server or an app of yours calls this route without an SDK of
   Kyberware, let it send the consent of the user in each request (`consent.attribution`). Without this consent, the
   answer has no match anymore, also when one is stored. The SDKs already do this.
@@ -280,7 +368,18 @@ management API. The steps are for an upgrade from `1.0.0-a3`. From `1.0.0-a2`, a
   different requests also count only one time. Send the request again when you get no answer, or when the answer is
   `408`, `429`, or `5xx`.
 - **Login hints without our SDKs (`POST /v1/login-hints`):** if a client of yours calls this route itself, read `accepted`
-  first. `expires_at` is absent when `accepted` is `false`.
+  first. `expires_at` is absent when `accepted` is `false`. A call with `url` can now get HTTP `429` for one more reason:
+  the network named too many unknown slugs. Send the request again after the time in `Retry-After`. See
+  "`POST /v1/login-hints`" in the section Changed.
+- **Webhook endpoints that check `v2` of `Kyberware-Signature`:** `v2` now signs `<t>.<webhook ID>.<body>`. Before, it
+  signed `<t>.<body>`. An endpoint that checks `v1` needs no change.
+  - **Webhook ID:** it is the `id` in the answer to `POST /api/v1/webhooks`, in lower case and with hyphens. For a webhook
+    that you already have, `kyberware webhooks list --json` shows it. Store it in your endpoint. Never take it from the
+    request, also not from `subscription_id` of a test event.
+  - **Before the upgrade:** let your endpoint accept both forms, first the new one and then the old one. During the
+    upgrade, deliveries of both forms can arrive.
+  - **After the upgrade:** remove the old form when you do not go back to `1.0.0-a3` anymore.
+  - [Webhook Signing Keys](README.md#webhook-signing-keys) has an example.
 - **Webhooks:** if your endpoint checks the payload with our JSON schemas, load the new schemas. The old ones refuse a new
   member, and a later release can add one. Also make sure that your endpoint ignores a part of `Kyberware-Signature` and a key
   of `/.well-known/jwks.json` that it does not know. A later release can add them. See
@@ -297,12 +396,14 @@ management API. The steps are for an upgrade from `1.0.0-a3`. From `1.0.0-a2`, a
 - **Scripts with the CLI client:** remove the option `--min-version` of `apps add` and `apps edit`, and write the
   dimension `ab-bucket` in place of `ab-variant`. Check the scripts that read the output of `links test`,
   `links versions`, `stats breakdown`, or `stats summary`. The section Changed has the new forms.
+- **Scripts that start `kyberware login --device` without a terminal for the input:** add `--audience <audience>` if the
+  audience of your server is not its address. Without it, the command ends with exit code `2`.
 - **NDJSON files for `kyberware links import`:** the control plane refuses some rows that `1.0.0-a3` accepted (see
   "CLI client" in the section Changed). If a script of yours makes such files, check one of them with `--dry-run`
   before the next import.
-- **Scripts that read an export:** the CSV and Parquet files of a breakdown have the column `values` in place of
-  `value`, and up to 100,000 rows without `--limit` (before: 5,000). The archive of `kyberware export` has the layout
-  `2.0` (see "archive of a tenant" in the section Changed).
+- **Scripts that read an export:** the CSV and Parquet files of a breakdown have the column `values` in place of `value`,
+  and the new last column `values_truncated`. They have up to 100,000 rows without `--limit` (before: 5,000). The archive
+  of `kyberware export` has the layout `2.0` (see "archive of a tenant" in the section Changed).
 
 **Apps and websites with an SDK, when you update the SDK:**
 
@@ -312,6 +413,17 @@ management API. The steps are for an upgrade from `1.0.0-a3`. From `1.0.0-a2`, a
 - **Install commands of the SDKs:** you do not have to build a package of an SDK from the source anymore. The guides have
   the new commands: [Web](sdk/web/README.md#install), [Android](sdk/android/README.md#install), and
   [iOS](sdk/ios/README.md#install). In your Android project, replace `mavenLocal()` with the folder that the guide names.
+- **Websites that install the Web SDK as a package:** the package is now `@magors/kyberware-web`. Before, it was
+  `@kyberware/web`. Do these steps when you update the SDK:
+  1. Run `npm uninstall @kyberware/web`.
+  2. Install the new package, as the [guide](sdk/web/README.md#install) says.
+  3. In your source code and in the settings of your build, replace `@kyberware/web` with `@magors/kyberware-web`.
+
+  The data in the browser and the object `Kyberware` of the script tag keep their names. Thus a visitor keeps the
+  installation ID and the consent.
+- **Websites with the build for a script tag (`kyberware.global.js`):** the attributes `data-endpoint`, `data-sdk-key`,
+  and `data-banner` must be on the script tag that loads this file. Remove `type="module"` from this tag. If a tag manager
+  adds the script, make sure that it keeps the attributes. See [Start the SDK](sdk/web/README.md#start-the-sdk).
 - **iOS apps that use `KyberwareMatchType.none`:** write `KyberwareMatchType.noMatch` when you update the SDK. Look for
   `.none` in your source code, because the compiler does not stop at each place:
   - `answer.matchType == .none` is always `false` now. The compiler gives only a warning.
@@ -333,6 +445,12 @@ management API. The steps are for an upgrade from `1.0.0-a3`. From `1.0.0-a2`, a
 - **Claim code and login key in an app:** before your app gives one of them to `resolve()`, it must give the attribution
   consent of the user to the SDK. Without this consent, the Android SDK and the iOS SDK do not send them anymore. The
   control plane already ignored them in this case.
+- **Login key:** check how you make the key for `recordLoginHint()` and `resolve()`. It is a secret of the account. Only
+  your server can make it, as an HMAC with a secret key that is in no app and on no page. Your server gives it only to the
+  person who is signed in.
+  - A plain hash of an e-mail address or of a user number is not sufficient, because each person can calculate it.
+  - Change the key on your website and in your app at the same time. A login hint with the old key finds no match for the
+    new one, but it is valid for only 24 hours.
 - **Apps with deferred deep links:** call `resolve()` again when the user gives the attribution consent. Without this call, a
   deferred deep link opens only at the next start. Do not open a screen for a match with the type `direct_open`: your app
   opened this screen already, when the user opened the short link. The sample apps now do both.
@@ -381,12 +499,22 @@ management API. The steps are for an upgrade from `1.0.0-a3`. From `1.0.0-a2`, a
   above), and it ignores the new names without a message. If you removed an old name, write it again. `helm rollback` needs
   no step. If you install the old chart with your own values file, use `control.config.allowTenantSelfService` in place of
   `control.config.singleTenant`, because the old chart does not accept the new name.
-- **Rate limits:** `1.0.0-a3` permits a multiple of each limit again (see "exact rate limits" in the section Changed).
-  Its Compose file does not read the three new variables. If you changed these limits, set
+- **Bundled Valkey of the Helm chart:** `helm rollback` also brings back the Valkey without a password. If you use
+  `secrets.existingSecret`, remove `,password=...` from the connection string in your Secret. Then run
+  `kubectl rollout restart deployment kyberware-edge kyberware-control`. Until then, the services work without the shared
+  cache.
+- **Domains, with more than one tenant:** without a value of `KYBERWARE_REQUIRE_DOMAIN_OWNERSHIP_VERIFICATION`, a new
+  domain needs no proof in `1.0.0-a3`. A domain that waits for its record stays inactive, and the database needs no step.
+  - **Docker Compose:** set the value `true` before you go back.
+  - **Helm:** `helm rollback` brings back your old value of `control.config.requireDomainOwnershipVerification`. If it was
+    not `true`, install the old chart again with the value `true`. If you install the old chart with your own values file,
+    replace an empty value, because this chart accepts only `true` or `false`.
+- **Rate limits:** `1.0.0-a3` permits a multiple of each limit again (see "exact rate limits" in the section Changed). Its
+  Compose file does not read the three new variables. If you changed these limits, set
   `Kyberware__RateLimits__ResolvePerNetworkPerMinute` and `Kyberware__RateLimits__EventsPerNetworkPerMinute` for
-  `kyberware-control` in `docker-compose.override.yml`. With Helm, `helm rollback` needs no step. If you install the
-  old chart with your own values file, first remove `control.config.rateLimits`, because the old chart does not
-  accept it.
+  `kyberware-control` in `docker-compose.override.yml`. With Helm, `helm rollback` needs no step. If you install the old
+  chart with your own values file, first remove `control.config.rateLimits`, because the old chart does not accept it. The
+  limits of `1.0.0-a3` for the SDK routes do not apply to clients with a private address.
 - **Database roles:** `1.0.0-a3` works with the new database, so you do not need the backup from before the
   upgrade. It uses one PostgreSQL role for all services again. The new variables in `deploy/.env` then have no
   effect, and you can keep them. `helm rollback` needs no step. If you install the old chart with your own values file, first
@@ -402,6 +530,10 @@ management API. The steps are for an upgrade from `1.0.0-a3`. From `1.0.0-a2`, a
   `keys create`.
 - **Claim codes on your own server:** also go back to the path `POST /v1/claim-codes`. A key with scopes needs
   `links:read` there.
+- **Webhook endpoints that check `v2`:** `1.0.0-a3` signs `<t>.<body>` again. Let your endpoint accept both forms as long
+  as you can go back.
+- **CLI client, single sign-on:** the CLI client `1.0.0-a3` works with the profiles of this version, and it asks no
+  question about the audience. After it writes the profiles, for example at a sign-in, the new CLI client asks again.
 - **Campaigns, applications, and versions:** the database needs no step. `1.0.0-a3` can read each campaign and each
   version of a short link, and the applications still have their old `min_app_version`. For `1.0.0-a3`, `null` in a
   `PATCH` means "no change" again.
@@ -430,6 +562,10 @@ management API. The steps are for an upgrade from `1.0.0-a3`. From `1.0.0-a2`, a
   a new API key has `scopes`. Before, you could set these values, but not read them.
 - **Management API, bulk import:** the answer to a repeated import has the header `Idempotency-Replayed: true`. When the
   first import still runs, the `409` has the `reason` `in_progress`.
+- **Management API, `values_truncated`:** a row of `GET /api/v1/analytics/breakdown` has `values_truncated` with the value
+  `true` when `values` does not have all amounts. Otherwise, the member is absent. A row has at most 200 amounts, and a
+  report has at most 100,000. The currencies of ISO 4217 come first, and then the largest amounts. The CSV and Parquet
+  files of `GET /api/v1/analytics/export` have the column `values_truncated` at the end.
 - **Control plane (`kyberware-control`), deprecated routes:** when a later version replaces a route, the old route works until
   the next major version. Each of its answers has the headers `Deprecation` and `Link`, and the log event 5907 names each
   tenant that uses it. No route is deprecated in this version.
@@ -448,12 +584,15 @@ management API. The steps are for an upgrade from `1.0.0-a3`. From `1.0.0-a2`, a
     `postgresql.auth.edgePassword`.
   - `README.md` has the procedures for Docker Compose, for an external PostgreSQL server, and for the bundled
     PostgreSQL of the Helm chart. It also says how to use a read replica and PgBouncer.
-- **Control plane (`kyberware-control`), limits for each caller network:** the limits of the SDK routes for one
-  network (`/24` or `/48`) are in the deployment files. With Docker Compose, set
-  `KYBERWARE_RESOLVE_PER_NETWORK_PER_MINUTE` (600), `KYBERWARE_LINK_RESOLVE_PER_NETWORK_PER_MINUTE` (600), and
-  `KYBERWARE_EVENTS_PER_NETWORK_PER_MINUTE` (6,000). With Helm, set `control.config.rateLimits`. The value 0
-  switches a limit off. For a server that relays calls, raise the values and do not use 0: without the limit of
+- **Control plane (`kyberware-control`), limits for each caller network:** the limits of the SDK routes for one network
+  (`/24` or `/48`) are in the deployment files. With Docker Compose, set `KYBERWARE_RESOLVE_PER_NETWORK_PER_MINUTE` (600),
+  `KYBERWARE_LINK_RESOLVE_PER_NETWORK_PER_MINUTE` (600), and `KYBERWARE_EVENTS_PER_NETWORK_PER_MINUTE` (6,000). With Helm,
+  set `control.config.rateLimits`. The value 0 switches a limit off. All clients of a tenant without a public address
+  share 20 times these values. For a server that relays calls, raise the values and do not use 0: without the limit of
   `/v1/resolve-link`, each person who has an SDK key can test any number of slugs.
+- **CLI client (`kyberware`), `login`:** the option `--audience` has the audience that the server must name for single
+  sign-on. It answers the new question about the audience (see "single sign-on" in the section Security), and it includes
+  `--sso`.
 - **CLI client (`kyberware`):** `domains history` has the option `--limit`, for up to 5,000 results.
 - **CLI client (`kyberware`), `links edit`:** `--starts-at ""`, `--expires-at ""`, and `--template ""` remove the value
   from a short link.
@@ -461,7 +600,7 @@ management API. The steps are for an upgrade from `1.0.0-a3`. From `1.0.0-a2`, a
   Graph values. `apps edit --play-signing-fingerprints` saves nothing when the application already has these values.
   `keys create` always shows the scopes of the new key. Before, it did not know them with `--json`, or when it could not read
   the list of the keys.
-- **Packages of the SDKs:** each release has the Web SDK (`kyberware-web-<version>.tgz`) and the Android SDK
+- **Packages of the SDKs:** each release has the Web SDK (`magors-kyberware-web-<version>.tgz`) and the Android SDK
   (`kyberware-sdk-android-<version>-maven.zip`) as signed files. npm installs the Web SDK from this file.
   The Android SDK is a Maven repository in an archive, with the sources and the documentation. The Web SDK is not on npm
   yet. ([#22](https://github.com/MAGORS-organisation/Kyberware.NET/issues/22))
@@ -484,7 +623,9 @@ management API. The steps are for an upgrade from `1.0.0-a3`. From `1.0.0-a2`, a
 
 - **Stable interfaces:** from this version, the API, the webhooks, the public routes of the edge node, the configuration
   keys, and the public classes and functions of the SDKs change only by the rules in
-  [docs/api-stability.md](docs/api-stability.md). An interface that must go works until the next major version.
+  [docs/api-stability.md](docs/api-stability.md). An interface that must go works until the next major version. But a
+  later release can add or lower a limit for the number of requests. It can do this only for a route that has the status
+  `429` in the OpenAPI document. Thus a client must handle this answer.
 
 #### Management API and webhooks
 
@@ -514,6 +655,9 @@ management API. The steps are for an upgrade from `1.0.0-a3`. From `1.0.0-a2`, a
     empty;
   - a time of a report outside the years 1970 to 9998;
   - an unknown `platform` or `channel` of a simulation. Before, it was the same as `unknown`;
+  - a text of a simulation (`POST /api/v1/links/{id}/simulate`) that is too long: a `user_agent` with more than 4,096
+    characters, a `click_id` with more than 128, and a `country`, `region`, `language`, `os_version`, or `app_version`
+    with more than 64;
   - a `link_id` of a claim code that is not only digits, for example with a sign or with white space. A path with such an
     identifier of a short link gets HTTP `404`;
   - a `click_id` of a claim code that is not from your installation, for example with a typing error. Before, each text got
@@ -569,6 +713,35 @@ management API. The steps are for an upgrade from `1.0.0-a3`. From `1.0.0-a2`, a
   gives it a further one gets HTTP `409` with the type `quota-exceeded`, and nothing changes. Before, there was no
   limit. A domain that has more applications keeps them. You can still change and delete them, and remove the domain
   from them.
+- **Management API, `store_url` of an application:** `POST /api/v1/apps` and `PATCH /api/v1/apps/{id}` check a new
+  `store_url` as the `target_url` of a short link, with the same answer. A URL that is not safe gets HTTP `422` with the
+  type `unsafe-target`. Examples are a URL without a public address and a URL on the blocklist of the operator. Before,
+  the control plane checked only the syntax, and the answer was HTTP `400`. A `PATCH` with the stored value does not check
+  it again.
+- **Domains, proof of the ownership:** `KYBERWARE_REQUIRE_DOMAIN_OWNERSHIP_VERIFICATION`
+  (`Kyberware:Control:RequireDomainOwnershipVerification`, Helm `control.config.requireDomainOwnershipVerification`) can
+  be `true`, `false`, or empty. Empty is the new default (before: `false`). A new domain then needs the DNS TXT record as
+  soon as the installation has more than one tenant.
+  - A suspended tenant counts, and a deleted one does not. With `KYBERWARE_SINGLE_TENANT=true` and an empty
+    `KYBERWARE_INSTANCE_TENANT_ID`, no domain needs the record.
+  - The rule also applies when somebody switches a domain on. An active domain stays active. In a
+    `PATCH /api/v1/domains/{id}`, `"is_active": true` for an active domain needs no proof anymore. Before, the answer was
+    `409` when the proof was necessary.
+- **Domains, host of a different tenant:** a tenant whose DNS TXT record proves the host gets it from each domain that
+  nobody verified. This also applies to an active domain, and with each value of the setting. The other domain becomes
+  inactive, and its host ends with `.invalid`. One thing still prevents this: a short link in quarantine on a domain that
+  visitors used. If the control plane does not find the record, the `409` answer `domain-taken` names it in
+  `ownership_txt_host` and `ownership_txt_value`, now with each value of the setting.
+- **Management API, host of a domain:** the control plane removes each `www.` at the start of the `host`. Before, it
+  removed at most two of them. The host can then belong to a domain that exists, and the answer is HTTP `409` with the
+  type `domain-taken`.
+- **One answer for a host without a public address:** two cases have the same answer now: a host that does not resolve,
+  and a host with an address that is not public. This applies to a target URL, to the registration of a webhook, to a
+  delivery and its test, and to the check of a domain. The text is
+  `The host does not resolve, or not all of its addresses are public.` The reason is only in the log of the control plane:
+  look for `is not a permitted destination` (log events 5920, 5921, and 5922).
+- **Webhook event `domain.verification_failed`:** `takeover_risk` can now also be `true` when a host that served before
+  has only an internal address. It is `false` for a host that still answers over HTTPS.
 - **Time without an offset:** a time without `Z` and without an offset is UTC in each request, also in the ones of the
   SDKs. Before, such a time in a body, and in `from` and `to` of a report, was in the time zone of the control plane.
   The containers have the time zone UTC. So nothing changes in the control plane if you do not set `TZ`. The Web SDK now
@@ -639,14 +812,37 @@ management API. The steps are for an upgrade from `1.0.0-a3`. From `1.0.0-a2`, a
   `GET /api/v1/analytics/installs`, which gave the same answer. The answer does not change.
 - **Management API, A/B buckets:** the dimension `ab_bucket` replaces `ab_variant`, because its keys are the numbers of
   the buckets and not the names of the variants. The keys do not change.
-- **Management API, amounts in a breakdown:** `values` replaces `value`. It has one amount for each currency, for
-  example `[{"currency":"EUR","value":120.5000},{"value":3.0000}]`. Before, `value` added the amounts of different
+- **Management API, amounts in a breakdown:** `values` replaces `value`. It has one amount for each currency, up to 200,
+  for example `[{"currency":"EUR","value":120.5000},{"value":3.0000}]`. Before, `value` added the amounts of different
   currencies. The values that an app sent without a currency code of three letters are in an amount without `currency`.
-  The CSV export has the column `values` with one text, for example `EUR=120.5000;unknown=3.0000`. The Parquet export
-  has a list of amounts.
+  The CSV export has the column `values` with one text, for example `EUR=120.5000;unknown=3.0000`. The Parquet export has
+  a list of amounts. Both files also have the new column `values_truncated` at the end (see the section Added).
 - **Management API, analytics:** a breakdown has at most 5,000 rows, and an export at most 100,000. No setting
   changes these numbers. Without `limit`, an export of a breakdown had 500 rows before. It now has up to 100,000. If
   you want fewer rows, send `limit`.
+- **Management API, limits for reports and exports:** all tenants share the database connections and the memory of a
+  replica, so these limits apply to each replica. No setting changes them:
+  - **Reports:** a tenant can have 4 at the same time, and a replica 12. At most 2 of the 4 are counts of the statistics
+    streams. A report counts for its tenant until the client has the complete answer. A request above the limit waits up
+    to 10 seconds, and at most 16 requests of a tenant can wait. After that, the answer is HTTP `429` with the type
+    `rate-limited` and `Retry-After`.
+  - **Statistics exports (`GET /api/v1/analytics/export`):** a tenant can have one at the same time, and a replica 2.
+  - **Exports of a tenant (`GET /api/v1/exports/tenant`):** a tenant can have one at the same time, and a replica 8. With
+    `Kyberware:Persistence:MaxPoolSize` below 32, a replica has fewer places.
+  - A second export of the same tenant gets HTTP `429` at once. When other tenants use all places of the replica, a
+    request waits up to 30 seconds before it gets this answer.
+- **Management API, end of an export:** the control plane closes the connection of `GET /api/v1/analytics/export` and
+  `GET /api/v1/exports/tenant` in these cases, and writes the log event 6210. The client then gets an error and not a
+  complete file:
+  - The client is too slow. After the first 30 seconds, it must take at least 64 KiB per second on average. The time of
+    the database queries does not count.
+  - A statistics export takes longer than 15 minutes, or an export of a tenant takes longer than 30 minutes.
+  - The key is revoked or expired, the token of a person is expired, or the tenant is not active.
+  - An error occurs, for example when the connection to the database breaks. Before, a client of HTTP/1.0 could take a
+    part of the file for the complete one.
+- **Management API, `GET /api/v1/analytics/stream`:** a stream ends when its key is revoked or expires, when the token of
+  a person expires, and when the tenant is not active anymore. Before, it ended only after 30 minutes. `interval_seconds`
+  is now the time from the end of one count to the start of the next one.
 - **Management API, archive of a tenant (`GET /api/v1/exports/tenant`, `kyberware export`):** the layout is `2.0`, and
   `schema_version` in `manifest.json` has this number. A member that the API has too now has the same name and the same
   value in the archive.
@@ -680,6 +876,10 @@ management API. The steps are for an upgrade from `1.0.0-a3`. From `1.0.0-a2`, a
   field. A stored name does not change.
 - **Webhooks, JSON schemas:** the schemas permit new members, and new values of `match_type`, because a later release can
   have them. The payloads did not change.
+- **Webhooks, signature `v2`:** it signs `<t>.<webhook ID>.<body>`. `v1` does not change. `kyberware webhooks add` shows
+  the ID and the signed bytes (see "webhook endpoints that check `v2`" at the start of this version).
+- **Control plane (`kyberware-control`), `POST /abuse-reports`:** each answer `202` leaves half a second after the start
+  of the request. See "abuse reports, the answer" in the section Security.
 
 #### SDK routes
 
@@ -710,19 +910,35 @@ management API. The steps are for an upgrade from `1.0.0-a3`. From `1.0.0-a2`, a
   - With many installations, this statement can take some minutes. Until it ends, the erasure of an installation with such
     a hash waits, and it can fail with HTTP `503`. The same is true for a request of an app that adds a value to such an
     installation, for example the version of the app. The other requests continue.
-- **Control plane (`kyberware-control`), `POST /v1/resolve-link`:** one caller network can call this route 600
-  times per minute for each tenant. Before, a client that sent a new `install_id` with each call had no limit.
-  In one minute, a network can ask for 20 different slugs that do not exist. After that, each further call of this
-  route gets HTTP `429` until the minute is over. The limits do not apply to private addresses.
-  - The `link_open` events of `POST /v1/events` count for the same 20 slugs, because an app can read the match of an
-    open with `/v1/resolve`. A slug counts once in a minute, also when many people of the network tap the same deleted
-    short link.
+- **Control plane (`kyberware-control`), `POST /v1/resolve-link`:** one caller network can call this route 600 times per
+  minute for each tenant. Before, a client that sent a new `install_id` with each call had no limit. In one minute, a
+  network can name 20 different unknown slugs. After that, each further call of this route gets HTTP `429` until the
+  minute is over. A slug is unknown when no short link has it. It is also unknown when its short link is switched off, has
+  not started, has ended, or is in quarantine.
+  - The `link_open` events of `POST /v1/events` count for the same 20 slugs, because an app can read the match of an open
+    with `/v1/resolve`. The slugs of `POST /v1/login-hints` count too. A slug counts once in a minute, also when many
+    people of the network open the same deleted or ended short link.
   - After 20 slugs, the control plane makes no `direct_open` attribution from a `link_open` of this network until the
     minute is over. It stores the event with its short link as usual, and the answer to the app does not change. The
     statistics count a direct open only by its attribution, so these opens are missing there. The metric
     `kyberware.attribution.rejected` (`kyberware_attribution_rejected_total` in Prometheus) counts each such batch with
     the outcome `network_rate_limited`. With this outcome, it also counts each call of `/v1/resolve-link` that one of
-    these two limits refused. The refused calls of `/v1/resolve` and `/v1/events` had it before.
+    these two limits refused, and each call of `/v1/login-hints` after the 20 slugs. The refused calls of `/v1/resolve`
+    and `/v1/events` had it before.
+- **Control plane (`kyberware-control`), `POST /v1/login-hints`:** an unknown slug in `url` now counts for the 20 unknown
+  slugs of `/v1/resolve-link`. After these, each call that needs `url` gets HTTP `429` until the minute is over, also for
+  a short link that works. The statuses `404` and `202` do not change. The control plane does not refuse a call that needs
+  only `click_id`.
+- **SDK routes, clients without a public address:** `/v1/resolve`, `/v1/resolve-link`, and `/v1/events` now also have
+  limits for these clients. Before, a client behind a proxy that the control plane does not trust had no limit for its
+  network.
+  - A private address does not tell the clients apart. Thus all these clients of a tenant share 20 times the three limits
+    of one network, and 20 times its unknown slugs (400 by default). The value `0` still switches a limit off.
+  - For requests of more than 128 KiB, they share 8 of the 32 places of a replica.
+  - For wrong claim codes, for `/v1/login-hints`, and for `/v1/resolve-link` without `install_id`, they count as one
+    network.
+  - One of these clients can use a shared limit up. Only the public addresses of the clients prevent this. The control
+    plane writes the warning 5304 into its log when the first such request arrives.
 - **Control plane (`kyberware-control`), consent mode `off` of a domain:** `POST /v1/events` refuses each
   `link_open` with a URL on this domain. Before, it stored the event without link and URL when the slug did not
   exist, when the domain was switched off, or when the URL had no slug or was longer than 2,048 characters. The
@@ -733,6 +949,9 @@ management API. The steps are for an upgrade from `1.0.0-a3`. From `1.0.0-a2`, a
   your own client sent such identifiers, see "Erase an Old Installation ID" in `README.md`.
 - **SDK routes, login hints:** the answer of `POST /v1/login-hints` has no `expires_at` when `accepted` is `false`.
   Before, it had the current time. The SDKs need no change.
+- **OpenAPI document and SDKs, login key:** the texts of `login_key` in `POST /v1/resolve` and `POST /v1/login-hints`, and
+  the guides of the three SDKs, now have one rule: only your server makes the key, as an HMAC with a secret key. Before,
+  some texts permitted a hash that the page makes. The control plane cannot check this, and its behavior does not change.
 
 #### SDKs
 
@@ -760,6 +979,11 @@ management API. The steps are for an upgrade from `1.0.0-a3`. From `1.0.0-a2`, a
   Before, these calls threw this exception, and could end the app. The other calls still throw it.
 - **iOS SDK, answer without a match:** `KyberwareMatchType.none` is `KyberwareMatchType.noMatch` now. In Swift, `.none` after
   an optional value means `nil`, and not this case. The value that the control plane sends is still `none`.
+- **Web SDK, name of the package:** `@magors/kyberware-web` replaces `@kyberware/web`. The list for websites at the start of
+  this version has the steps.
+- **Web SDK, build for a script tag:** the SDK reads its attributes only from the script element that runs. Before, it
+  also used the first script tag of the page with `data-sdk-key`. With `type="module"`, it starts nothing now, also no
+  smart banner, and the console shows one warning.
 - **Web SDK:** the entry `kyberware.consent` now also has two numbers: how often each consent changed. The entry
   `kyberware.resolve` now also has the click identifiers (`dl_cid`) for which `resolve()` asked in this tab. The SDK does
   not write the entry `__kyberware_probe__` into the storage of the browser anymore. If your privacy notice names these
@@ -793,6 +1017,14 @@ management API. The steps are for an upgrade from `1.0.0-a3`. From `1.0.0-a2`, a
     `domains` have `default_og`, and `keys create` has `scopes`.
 - **CLI client (`kyberware`), `apps add` and `apps edit`:** with a domain ID that the workspace does not have, the
   command ends with exit code `3` and changes nothing. Before, it showed only a warning.
+- **CLI client (`kyberware`), single sign-on:** if the identity provider gives a token without the audience of the server,
+  the CLI client does not send this token to the server anymore. The message names both values, and the exit code is `4`,
+  as before. When the CLI client renews a session, it compares with the audience of the last sign-in. After a change of
+  the audience, each user must sign in again.
+- **CLI client (`kyberware`), `export` and `stats export`:** when another export of the workspace runs, the command waits
+  up to 30 seconds and tries again two times. Before, a rate limit ended the command.
+- **CLI client (`kyberware`), domains without a proof:** `domains get`, `domains verify`, and `setup` say that a different
+  workspace can take the host of an active domain while nobody verified its ownership.
 - **CLI client (`kyberware`), apps of a domain:** a domain can have at most 100 apps. For a further app, `apps add` and
   `apps edit` change nothing, show the message of the server, and end with exit code `5`. Without `--domain`, `apps add`
   uses the default domain. If this domain is full, name a different one, or use `--no-domain`.
@@ -809,10 +1041,11 @@ management API. The steps are for an upgrade from `1.0.0-a3`. From `1.0.0-a2`, a
   conversions" and the warning for `--platform` are gone. If a period with `--link` or `--template` starts more than 30
   days ago, a warning says that old conversions can be missing.
 - **CLI client (`kyberware`), `stats`:** `stats breakdown` shows the conversion values for each currency. With `--json`
-  and `--output yaml`, each row of `stats breakdown` and each channel of `stats summary` has the list `values` in place
-  of `value`. The number of all rows of `stats breakdown` is `row_count`. Before, it was `values`. The CSV output of
-  `stats breakdown` has the column `values`, as the export of the control plane. The dimension `ab-bucket` replaces
-  `ab-variant`.
+  and `--output yaml`, each row of `stats breakdown` and each channel of `stats summary` has the list `values` in place of
+  `value`. The number of all rows of `stats breakdown` is `row_count`. Before, it was `values`. The CSV output of
+  `stats breakdown` has the columns `values` and `values_truncated`, as the export of the control plane. When a row does
+  not have all its amounts, the command warns, and `--json` and `--output yaml` have `values_truncated` for this row. The
+  dimension `ab-bucket` replaces `ab-variant`.
 - **CLI client (`kyberware`), `domains edit`:** an `--og-*` option changes only its own value. Before, it also removed the
   other default Open Graph values.
 
@@ -832,15 +1065,30 @@ management API. The steps are for an upgrade from `1.0.0-a3`. From `1.0.0-a2`, a
     first 7 days of a tenant `Kyberware:RateLimits:NewTenantLinkCreatePerMinute` (10). If a script of yours creates
     many short links, raise these values, or use `POST /api/v1/links/bulk` or `kyberware links import`. The bulk
     route does not have this limit.
-  - The edge node counts each visit in Valkey. It asks for the limit and for the ban of a network at the same
-    time, so a visit does not wait for one more answer. In our measurement, a visit takes 0.04 ms more, and
-    Valkey needs about 30 % more processor time. Thus `KYBERWARE_VALKEY_CPUS` is now `0.5` by default. If your
-    `deploy/.env` has the old value `0.25`, change it.
+  - The edge node counts each visit in Valkey. It asks for the limit and for the bans at the same time, so a visit does
+    not wait for one more answer. In our measurement, a visit takes 0.04 ms more, and Valkey needs about 30 % more
+    processor time. Thus `KYBERWARE_VALKEY_CPUS` is now `0.5` by default. If your `deploy/.env` has the old value `0.25`,
+    change it.
   - Without Valkey, each replica counts for itself, as before. When Valkey hangs, a request waits 0.5 s at most
     for its counter. Before, a request of an SDK waited up to 5 s.
-  - The metric `kyberware_resolve_duration` does not contain the wait for the ban of a network anymore, so its
-    values can be a little smaller. The metrics `aspnetcore.rate_limiting` of ASP.NET Core show each limited
-    request as queued for a short time.
+  - The metric `kyberware_resolve_duration` does not contain the wait for the bans anymore, so its values can be a little
+    smaller. The metrics `aspnetcore.rate_limiting` of ASP.NET Core show each limited request as queued for a short time.
+- **Edge node (`kyberware-edge`), slugs that do not exist:** the limit now counts for each address and each domain. The
+  numbers did not change: 40 slugs at once, and then 20 per minute (`Kyberware:RateLimits:Edge:NotFound`).
+  - Above the limit, only this address gets HTTP `404` for 15 minutes, and only for the short links of this domain.
+    Before, the network (`/24` or `/48`) got it for the short links of all domains. With IPv6, an address is a `/64`
+    range.
+  - A network has a limit of its own for each domain, which is five times as large: 200 slugs at once, and then 100 per
+    minute. Above it, the complete network gets HTTP `404` for this domain for 15 minutes. One address alone cannot get
+    there.
+  - Requests that a browser marks as a part of a web page, for example an image, have limits of their own. The same
+    applies to a request that the browser sends before a person opens the link.
+  - Requests that a script of a web page sends without a click also have limits of their own. Above them, a page that
+    redirects to a short link with a script gets HTTP `404`. A person can still click on the short links.
+  - While the edge nodes of `1.0.0-a3` and of this version run together, each version counts for itself.
+- **Edge node (`kyberware-edge`), `referrer_template` of a routing rule:** a UTM value with braces is a literal text now.
+  Before, the edge node replaced a placeholder in the value of another placeholder. The edge node does not send a `dl_cid`
+  pair with more than 500 characters to Google Play anymore, because it does not fit.
 - **Control plane (`kyberware-control`), `Kyberware:RateLimits:EventsBurstLimit`:** the smallest value is 100 now,
   because an SDK sends up to 100 events in one request. The control plane does not start with a smaller value.
 - **Control plane (`kyberware-control`), limit of a network for `/v1/events`:** a request counts as at least one event
@@ -849,6 +1097,10 @@ management API. The steps are for an upgrade from `1.0.0-a3`. From `1.0.0-a2`, a
   `control.config.singleTenant`), `Kyberware:Edge:Interstitial:AutoRedirectMilliseconds`, and
   `Kyberware:Edge:BotDetection:VerificationTimeoutMilliseconds` replace the old names (see the steps for the upgrade). The
   meaning and the defaults did not change.
+- **Helm chart, bundled Valkey (`valkey.enabled=true`):** `valkey.auth.enabled` is `true` by default, and
+  `valkey.auth.password` is necessary. The chart stops without it, also with `secrets.existingSecret`. The new values
+  `valkey.networkPolicy.allowExternal` (`false`) and `valkey.networkPolicy.extraIngress` let only the edge and control
+  pods of the release in. `valkey.auth.existingSecret` works only together with `secrets.existingSecret`.
 - **New installations with Docker Compose:** the new `.env.example` names the roles of the two services, so two
   more passwords are required. Without them, `migrate` ends with an error that names the role, and the two
   services do not start. An `.env` file of an earlier release works without a change.
@@ -880,8 +1132,8 @@ management API. The steps are for an upgrade from `1.0.0-a3`. From `1.0.0-a2`, a
     missing in the statistics (`README.md`, "Known Limitations"). After an abnormal stop of the control plane, a
     repeated request can get HTTP `409` (`in_progress`) for 24 hours ("Management API Reference"). "Behavior During an
     Outage" says how long a request waits when PostgreSQL hangs, and when a correct key gets HTTP `429`.
-  - **Slugs that do not exist:** a network that opens too many of them gets HTTP `404` for each short link for 15
-    minutes. The old manual did not say that this includes the short links that exist. The limit did not change.
+  - **Slugs that do not exist:** an address that opens too many of them gets HTTP `404` for each short link of the domain
+    for 15 minutes. The old manual did not say that this includes the short links that exist.
 
 ### Deprecated
 
@@ -901,6 +1153,8 @@ management API. The steps are for an upgrade from `1.0.0-a3`. From `1.0.0-a2`, a
   of `apps add` and `apps edit`. No routing rule and no SDK used the value. To route by the version of an app, use
   `app_version` in a routing rule. The database keeps the column until a later release.
 - **Management API:** `GET /api/v1/links/{id}/simulate`. Use `POST`.
+- **Management API and webhooks, check of a domain:** the code `dns.private_address`. The code `dns.unresolved` replaces
+  it.
 - **Control plane (`kyberware-control`), configuration:** `Kyberware:Control:DefaultPageSize`,
   `Kyberware:Control:MaxPageSize`, `Kyberware:Control:MaxLinkVersions`, `Kyberware:Webhooks:MaxDeliveryPageSize`,
   `Kyberware:Abuse:MaxTriagePageSize`, and `Kyberware:Analytics:MaxBreakdownRows`. The limits are now fixed, so
@@ -1058,6 +1312,8 @@ management API. The steps are for an upgrade from `1.0.0-a3`. From `1.0.0-a2`, a
   plane. Before, it permitted a rule that the control plane refuses, for example a `web` action without `url`, or an A/B
   variant with 0 percent. It also refused `null` for `when` of the default rule, and an `id` with more than 64 characters.
   Its descriptions name the checks that a schema cannot do.
+- **Regular check of the domains:** a domain can lose its host to a different tenant while the check runs. The control
+  plane then stores no result for this domain, and its tenant gets no webhook event about the host.
 - **Webhooks, `id` of the payload:** the schemas and the OpenAPI document said that it identifies the delivery. It
   identifies the event, so it is the same for each attempt and for each webhook that gets this event.
 - **Webhooks, schema of `domain.verification_failed`:** it did not have the members `dns_codes`, `tls_codes`, `aasa_codes`,
@@ -1093,11 +1349,11 @@ management API. The steps are for an upgrade from `1.0.0-a3`. From `1.0.0-a2`, a
     the upgrade, still counts two times.
   - With the analytics consent alone, the Web SDK has a different installation ID at each page load. Thus an event that
     a later page or a different tab sends again still counts one more time.
-- **Control plane (`kyberware-control`), full batches that were too large:** an SDK sends up to 100 events in one
-  request, and the request could have only 128 KiB. With many properties, it got HTTP `413`, and the SDK deleted these
-  events. Now a request to `POST /v1/events` can have 1 MiB. A replica takes at most 32 requests of more than 128 KiB at
-  the same time, because they need much memory. From one network with a public address, it takes at most 4 of them. The
-  next ones get `429`, and the SDKs send them again some seconds later.
+- **Control plane (`kyberware-control`), full batches that were too large:** an SDK sends up to 100 events in one request,
+  and the request could have only 128 KiB. With many properties, it got HTTP `413`, and the SDK deleted these events. Now
+  a request to `POST /v1/events` can have 1 MiB. A replica takes at most 32 requests of more than 128 KiB at the same
+  time, because they need much memory. From one network, it takes at most 4 of them, and from all clients of a tenant
+  without a public address together at most 8. The next ones get `429`, and the SDKs send them again some seconds later.
 - **SDK routes (`/v1/*`), requests that arrive slowly:** when a phone lost its network in the middle of a request, the
   control plane answered with HTTP `413` after some seconds, also for a small request. The SDK then deleted the events
   of this request. Now the answer is `408`, and the SDKs send the events again. This also helps apps with an older SDK.
@@ -1263,6 +1519,10 @@ management API. The steps are for an upgrade from `1.0.0-a3`. From `1.0.0-a2`, a
   - While the control plane waits, its log gives the reason once, and then every 5 minutes. You do not have to
     restart it. Only a change of the configuration needs a new start, for example a new value of
     `secrets.bootstrapOwnerKey` or `KYBERWARE_BOOTSTRAP_INITIAL_API_KEY`.
+- **Control plane (`kyberware-control`), connections of the reports:** without `Maximum Pool Size` in
+  `ConnectionStrings:Postgres`, the pool of the reports has 16 connections, as `deploy/postgres/postgresql.tuning.conf`
+  assumes. Before, it had 100. A smaller value than 3 counts as 3, because the reports share the pool with two background
+  jobs.
 - **Control plane (`kyberware-control`), generated bootstrap owner key (`Kyberware:Bootstrap:ExportKeyPath`):** when the
   connection to PostgreSQL breaks while the control plane stores the first tenant, it keeps the file with the key.
   Before, it could delete the only copy of the key. This was also possible when two replicas had the same file and
@@ -1292,15 +1552,19 @@ management API. The steps are for an upgrade from `1.0.0-a3`. From `1.0.0-a2`, a
   network of the last minute. In our measurement with 2,000 visits per second from different networks, an
   edge node needed about 600 MB of memory, and now it needs about 180 MB. The slowest 5 % of the visits took
   more than 4 ms, and now they take about 1 ms.
-- **Edge node (`kyberware-edge`), long `referrer_template` of a routing rule:** a visit from Android needed much memory and
-  time, for example 1.2 GB and 2 seconds for a template with 10,000 pairs. The edge node now goes through the pairs only one
-  time. The text for Google Play does not change.
+- **Edge node (`kyberware-edge`), long `referrer_template` of a routing rule:** a visit from Android needed much memory
+  and time, for example 1.2 GB and 2 seconds for a template with 10,000 pairs. The edge node now goes through the pairs
+  only one time. The text for Google Play does not change, except for the two cases in "`referrer_template` of a routing
+  rule" in the section Changed.
 - **Control plane (`kyberware-control`), click events during a backup:** about once per day, the control plane deletes
   an old day of click events. When a backup read the database at this moment, the edge nodes could not write click
   events for up to one minute. They lost the click events that waited for more than 10 seconds. Now the control plane
   waits for the backup for 5 seconds only, and deletes the day later. The log then has the event 6307.
-- **Edge node (`kyberware-edge`), slugs that do not exist:** with more than one edge node, a network could get HTTP
-  `404` on some nodes for up to 30 minutes. Now this ends on all nodes after 15 minutes.
+- **Edge node (`kyberware-edge`), slugs that do not exist:** with more than one edge node, HTTP `404` for all short links
+  could last for up to 30 minutes on some nodes. Now this ends on all nodes after 15 minutes.
+- **Edge node (`kyberware-edge`), symbolic link to the GeoIP database:** when `KYBERWARE_GEOIP_PATH`
+  (`Kyberware:Edge:GeoIp:Path`) names a symbolic link, the edge node now also loads a new version of the file behind this
+  link. Before, it looked only at the link.
 - **Edge node (`kyberware-edge`), many iOS applications of one domain:** in `apple-app-site-association`, each application had
   an entry of its own, always with the same rules for the paths. With about 30 applications, the file was larger than 128 KB,
   and Apple refuses such a file. Then no short link of the domain opened an app on iOS. Now all applications share one entry.
@@ -1349,15 +1613,92 @@ management API. The steps are for an upgrade from `1.0.0-a3`. From `1.0.0-a2`, a
 
 ### Security
 
+- **Control plane (`kyberware-control`), host of a different tenant:** without the setting for the proof, a person with
+  the role `admin` could register a free host of a different tenant or of the operator. The owner of the host could not
+  get it back. Now the second tenant switches the proof on, and the DNS TXT record gives the host back.
+- **Webhooks, signature `v2`:** all tenants share the key of `v2`, and the signature did not say for which webhook a
+  delivery was. Now `v2` also signs the ID of the webhook. Thus a delivery to one tenant does not pass the check at the
+  endpoint of a different one. `v1` never had this problem.
+- **Helm chart, bundled Valkey (`valkey.enabled=true`):** Valkey had no password, and each pod of the cluster could
+  connect to it. Now it needs `valkey.auth.password`, and only the edge and control pods of the release can connect to it.
+- **Database migration:** when a role of a service could create objects in the schema `public`, the migration could run
+  code of this role with the rights of the owner. The same was true for a daily job with `kyberware_click_events_maintain`
+  or `kyberware_sdk_events_maintain`.
+  - Now the migration step for the database roles and these functions use a fixed `search_path`. The job must call the two
+    functions with both numbers (see "your own daily job for the partitions" in the steps after the upgrade).
+  - When a service owns a part of the database, the migration stops, as before. Its message now names each object that
+    Kyberware did not make, up to ten of them, and tells you to look at it first. [Objects of a
+    Service](README.md#objects-of-a-service) has the steps.
+- **CLI client (`kyberware`), single sign-on:** the server names the audience of the token that it gets. A server that is
+  not yours could thus get a token that your server accepts. The CLI client now signs in without a question only if the
+  audience is the address of the server.
+  - For a different audience, it shows the server, the identity provider, the client ID, and the audience, and asks. The
+    default answer is no. The profile keeps the answer until one of these values changes.
+  - Use only the server address that your server operator gave you, also if the CLI client asks nothing.
 - **Control plane (`kyberware-control`), revoked keys:** after an interruption of Valkey, a replica of the control
   plane could accept a revoked key, or a key of a suspended tenant, for up to 60 seconds
   (`Kyberware:Identity:CredentialCacheSeconds`), and no log line said so. Now a replica drops all its cached keys
   when it is connected to Valkey again (log event 5905). When a replica cannot tell the others about a revoked
   key, it writes a warning (log event 5904). For this, some requests wait up to 5 seconds longer while Valkey is
   stopped: the revocation of a key, the deletion of an app, and a change of the status of a tenant or its deletion.
+- **Control plane (`kyberware-control`), revoked keys in long answers:** a statistics stream and an export check their
+  credential again while they run. Before, a revoked key kept a stream open for up to 30 minutes, and an export until its
+  end.
+- **Control plane (`kyberware-control`), many keys at the same time:** the check of a key needs about 19 MiB of memory and
+  one processor. The limits applied only to each network, so many networks together could use up the memory and the
+  processors of the control plane.
+  - Now a replica makes one check for each processor at the same time, but at least 2 and at most 8. At most 100 further
+    checks wait, each for up to 3 seconds.
+  - Then the request gets HTTP `429` with `Retry-After: 10`, and the log has the warning 5908 at most one time per minute.
+    A correct key in memory does not wait.
+- **Control plane (`kyberware-control`), memory and database connections:** one tenant cannot take all database
+  connections of the reports or the memory of a replica with reports, statistics streams, or exports. The rollup and the
+  retention always find a free connection. The export of a tenant reads each table row by row, and the Parquet file of a
+  report is not complete in memory. The events of an app do not decide how many rows a breakdown has. A client that reads
+  slowly does not keep the place of an export from other tenants.
+- **Control plane (`kyberware-control`), store URL of an application:** the edge node redirects visitors to the
+  `store_url` of an application, but the control plane did not check whether this URL is safe. Now it does (see
+  "`store_url` of an application" in the section Changed).
+  - The nightly check of the target URLs also checks the store URLs. It removes a malicious one from its application and
+    writes the audit entry `app.store_url_removed` and the log event 5651.
+  - A visitor then gets the store URL of the routing rule, or the web URL.
+  - With `Kyberware:Abuse:AutoQuarantineOnMaliciousRecheck=false`, the check only writes the log event.
+- **Management API, target URLs of a short link:** in one case, the control plane checked only one of two URLs of a short
+  link. A person with the role `editor` could thus store a URL that is not safe. Now the control plane checks each URL.
+- **Management API, simulation of a short link:** the simulation could show the routing rules, the URLs, and the consent
+  mode of a short link of a different tenant. The check of the association files had the same weakness with the
+  applications of a domain. A person with the role `admin` in one tenant could do this. Now both read only the data of
+  their own tenant.
+- **Control plane (`kyberware-control`), names in your network:** the answers for a target URL, a webhook, and a domain
+  said whether a host does not resolve or has a private address. Now both cases have the same answer, so a tenant does not
+  learn the names in the internal DNS of the operator.
+- **Control plane (`kyberware-control`), internal IPv6 addresses:** the NAT64 prefix for local use (`64:ff9b:1::/48`) was
+  a permitted destination, and in some networks it leads to internal IPv4 addresses. The control plane refuses it now. It
+  also refuses the ranges `100::/64`, `100:0:0:1::/64`, `2001:2::/48`, `3fff::/20`, and `5f00::/16`, because nobody can
+  reach them from the public internet.
+- **Edge node (`kyberware-edge`), short links of an office or a mobile network:** one person, or a web page that somebody
+  opened, could make all short links answer HTTP `404` for the complete network. Now the limit for slugs that do not exist
+  belongs to one address and one domain. What such a page does without a click does not count for the person who opens a
+  short link. This needs HTTPS and a browser that sends the `Sec-Fetch` headers.
+- **Edge node (`kyberware-edge`), install referrer:** a person with the role `editor` in one tenant could make a short
+  link that takes the memory of an edge node. All tenants share this memory. Now the text for Google Play has a limit, and
+  the edge node reads the `referrer_template` only one time. This also protects from the short links that exist already.
+- **Edge node (`kyberware-edge`), user agents:** the edge node keeps the result for a user agent in memory. Now two
+  different user agents never share a result, and each entry has a limited size. An application version after
+  `KyberwareSdk/` with more than 128 characters is not a version anymore. No routing rule could compare such a version.
+- **Edge node (`kyberware-edge`), check of search crawlers:** a DNS server that answers slowly could slow down the visits
+  of all visitors. Now at most 8 lookups run at the same time in one edge node, and a visit waits for its lookup for 750
+  ms at most. If no place is free, a search crawler gets the redirect in place of the preview.
+- **Edge node (`kyberware-edge`), GeoIP database that is too large:** an edge node read a file of each size, and stopped
+  when its memory was too small. Now it compares the size with its memory first. If the file is too large, the edge node
+  keeps the database that it has, or starts without one. Its log names the size and `KYBERWARE_EDGE_MEMORY`. After the
+  change of the memory limit, the edge node starts again and loads the file.
 - **Edge node (`kyberware-edge`), consent form and QR code:** `POST /_dl/consent/`, with a slash at the end, had no
   request limit. Now it has the limit of `POST /_dl/consent`. A QR code had no request limit when the path had many
   spaces around the slug (more than 64 characters together). Now such a path gets HTTP `404`.
+- **Edge node (`kyberware-edge`), consent form:** the limit of 8,192 bytes for `POST /_dl/consent` now also applies to a
+  request that does not say its length. The route accepts only `application/x-www-form-urlencoded`, which the page of the
+  edge node sends, and waits 10 seconds for the form. Each other request gets HTTP `404`, as an incorrect form did before.
 - **Edge node (`kyberware-edge`), long values of a tenant:** the control plane stored a `custom_scheme` of an application and
   a `default_og` of a domain with each length. The edge node reads these values for its visits. With 28,000,000 characters,
   it answered HTTP `503` or with a page of 112 MB, and all tenants share its memory. A person with the role `admin` in one
@@ -1370,6 +1711,13 @@ management API. The steps are for an upgrade from `1.0.0-a3`. From `1.0.0-a2`, a
   - A domain can now have at most 100 applications.
   - All requests for a file share one copy of it, and the cache of an edge node has a limit.
   - An edge node builds at most 4 files at the same time, and only for a registered domain.
+- **Management API, long texts:** a long text in a simulation, or a long `host` of a new domain, could take the memory or
+  the processor time of the control plane. All tenants share them. Each text of a simulation now has a limit (see "values
+  that are not valid" in the section Changed). The control plane refuses a `host` that is too long before it converts the
+  name.
+- **Control plane (`kyberware-control`), check of association files:** the check of a file with very many fingerprints or
+  app IDs took much processor time, and all tenants share it. Now the time follows the size of the file, which has a
+  limit.
 - **Control plane (`kyberware-control`), long errors:** an error named each wrong value of a request. For a request of
   0.9 MB, the answer could have 57 MB, and with an `Idempotency-Key` the control plane also stored it. All tenants share its
   memory and its database. A person with the role `editor` in one tenant could do this. Now `errors` has at most 100
@@ -1377,6 +1725,15 @@ management API. The steps are for an upgrade from `1.0.0-a3`. From `1.0.0-a2`, a
 - **Control plane (`kyberware-control`), abuse reports:** each person can send a report without a key, and its body
   could have 30,000,000 bytes. Five such requests at the same time took 471 of the 512 MB of the control plane, and all
   tenants share this memory. Now a report can have 128 KiB (see "size of a request" in the section Changed).
+- **Control plane (`kyberware-control`), abuse reports, the answer:** the answer of `POST /abuse-reports` is now the same
+  for each URL. `id` and `created_at` come from one time, also for a short link that exists, and each answer leaves after
+  the same time. Before, both could tell whether a short link exists.
+- **SDK routes, test of slugs:** the holder of an SDK key could find out whether a slug has a short link that nobody can
+  open. An example is one that is switched off or not started. Such a slug now counts as unknown on each SDK route, and
+  `/v1/login-hints` has the same limit (see "`POST /v1/resolve-link`" in the section Changed).
+- **Web SDK, build for a script tag:** an element of the page or another script tag could change the endpoint, the SDK
+  key, or the smart banner. This is important for a page that shows HTML of other persons. Now only the script element
+  that runs decides.
 - **Docker Compose, log of Caddy:** when a service did not answer, or an answer broke off, Caddy wrote the request into
   its log, with the address of the visitor, the query string, and the headers. `X-Api-Key` and `X-Kyberware-Sdk-Key`
   were there in plain text. The new `deploy/Caddyfile` removes all of them. An existing installation needs a step for
@@ -1394,8 +1751,9 @@ management API. The steps are for an upgrade from `1.0.0-a3`. From `1.0.0-a2`, a
   - The statistics had the same weakness, and there the role `editor` was enough (see "statistics and lifetime of the
     data" in the section Fixed).
 - **More changes for security and privacy:** the section Added has the database roles for the services. The section
-  Changed has the new rules for `POST /v1/resolve` (a match only with the consent of the user), `POST /v1/resolve-link`
-  (a limit for each caller network), and `POST /api/v1/claim-codes` (the role `editor` or higher).
+  Changed has the new rules for `POST /v1/resolve` (a match only with the consent of the user), `POST /v1/resolve-link` (a
+  limit for each caller network, also without a public address), and `POST /api/v1/claim-codes` (the role `editor` or
+  higher).
 
 ## [1.0.0-a3] - 2026-12-26
 

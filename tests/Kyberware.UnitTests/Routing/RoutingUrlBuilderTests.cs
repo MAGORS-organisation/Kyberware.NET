@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using Kyberware.Domain.Abuse;
 using Kyberware.Domain.Clients;
 using Kyberware.Domain.Links;
 using Kyberware.Domain.Privacy;
@@ -494,6 +495,78 @@ public sealed class RoutingUrlBuilderTests
         Assert.StartsWith("a=b&a=b&", decoded, StringComparison.Ordinal);
         Assert.EndsWith("&a=b&dl_cid=" + ClickId, decoded, StringComparison.Ordinal);
         Assert.True(allocated < 20_000_000, $"One URL needed {allocated:N0} bytes.");
+    }
+
+    [Fact]
+    public void BuildStoreUrl_Android_TakesBracesInAValueAsText()
+    {
+        LinkSnapshot link = TestLinks.Snapshot(
+            androidStoreUrl: "https://play.google.com/store/apps/details?id=sk.example",
+            utm: TestLinks.Map(("utm_source", "{utm_medium}{link_id}"), ("utm_medium", "print")));
+        RoutingDecision decision = WebDecision with { ReferrerTemplate = "dl_cid={click_id}&s={utm_source}&m={utm_medium}" };
+
+        string referrer = Uri.UnescapeDataString(ReferrerOf(RoutingUrlBuilder.BuildStoreUrl(
+            decision, link, TestClients.Client(Platform.Android), "{utm_medium}", TestClients.FullConsent)));
+
+        Assert.Equal("dl_cid={utm_medium}&s={utm_medium}{link_id}&m=print", referrer);
+    }
+
+    [Theory]
+    [InlineData("dl_cid={click_id}&s=")]
+    [InlineData("dl_cid={click_id}&dl_cid=")]
+    public void BuildStoreUrl_Android_StopsAPairThatCannotFit(string start)
+    {
+        LinkSnapshot link = TestLinks.Snapshot(
+            androidStoreUrl: "https://play.google.com/store/apps/details?id=sk.example",
+            utm: TestLinks.Map(("utm_source", new string('s', 255))));
+        RoutingDecision decision = WebDecision with
+        {
+            ReferrerTemplate = start + string.Concat(Enumerable.Repeat("{utm_source}", 100_000)),
+        };
+        _ = Build();
+        long before = GC.GetAllocatedBytesForCurrentThread();
+
+        string url = Build();
+
+        long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+        Assert.Equal("dl_cid=" + ClickId, Uri.UnescapeDataString(ReferrerOf(url)));
+        Assert.True(allocated < 5_000_000, $"One URL needed {allocated:N0} bytes.");
+
+        string Build() => RoutingUrlBuilder.BuildStoreUrl(
+            decision, link, TestClients.Client(Platform.Android), ClickId, TestClients.FullConsent);
+    }
+
+    /// <summary>Until 1.0.0-a3, a template had no limit. Each pair of this one fits, but all of them together have millions of characters.</summary>
+    [Theory]
+    [InlineData("{utm_source}", "dl_cid=" + ClickId)]
+    [InlineData("dl_cid={utm_source}", null)]
+    public void BuildStoreUrl_Android_StopsWhenNoFurtherPairCanFit(string pair, string? expected)
+    {
+        LinkSnapshot link = TestLinks.Snapshot(
+            androidStoreUrl: "https://play.google.com/store/apps/details?id=sk.example",
+            utm: TestLinks.Map(("utm_source", new string('€', 255))));
+        string pairs = string.Join('&', Enumerable.Repeat(pair, 18_000));
+        RoutingDecision decision = WebDecision with { ReferrerTemplate = $"{pairs}&dl_cid={{click_id}}" };
+        _ = Build();
+        long before = GC.GetAllocatedBytesForCurrentThread();
+
+        string url = Build();
+
+        long allocated = GC.GetAllocatedBytesForCurrentThread() - before;
+        Assert.True(allocated < 5_000_000, $"One URL needed {allocated:N0} bytes.");
+
+        if (expected is null)
+        {
+            // Pairs with the key of the click identifier stay. This URL is too long, so the edge node does not use it.
+            Assert.InRange(url.Length, TargetUrlPolicy.MaxUrlLength + 1, 20_000);
+        }
+        else
+        {
+            Assert.Equal(expected, Uri.UnescapeDataString(ReferrerOf(url)));
+        }
+
+        string Build() => RoutingUrlBuilder.BuildStoreUrl(
+            decision, link, TestClients.Client(Platform.Android), ClickId, TestClients.FullConsent);
     }
 
     [Fact]

@@ -33,8 +33,16 @@ namespace Kyberware.Edge.Clients;
 /// <para>
 /// Three properties keep two DNS round trips off the critical path. Only a request whose user agent
 /// already claims to be a crawler can reach here at all; the verdict is cached per address and
-/// crawler for <c>Kyberware:Edge:BotDetection:CacheTtlMinutes</c>; and each attempt runs under a hard
+/// crawler for <c>Kyberware:Edge:BotDetection:CacheTtlMinutes</c>; and each request waits under a hard
 /// millisecond budget, because an unbounded lookup would turn a slow resolver into a slow redirect.
+/// </para>
+/// <para>
+/// The owner of an address decides how long its reverse lookup takes, and the operating system cannot
+/// stop a lookup that has started. So a lookup has a thread of its own and never one of the threads
+/// that serve requests, at most <see cref="MaxLookups"/> run at the same time, and an address has one
+/// at most. A request without a place does not wait for one. It is not confirmed, and neither is a
+/// request whose budget ends. Only the result of a lookup is remembered, also when it comes too late
+/// for the request that started it.
 /// </para>
 /// <para>
 /// Crawlers that publish no reverse DNS convention — the social preview fetchers — are reported as
@@ -60,10 +68,17 @@ public sealed class BotVerifier : IBotVerifier
     /// </remarks>
     private const int NegativeTtlDivisor = 5;
 
+    /// <summary>How many lookups run at the same time in this process.</summary>
+    internal const int MaxLookups = 8;
+
     private readonly BotDetectionOptions _options;
     private readonly TimeProvider _timeProvider;
     private readonly ILogger<BotVerifier> _logger;
+    private readonly Func<string, string?> _hostNameOf;
+    private readonly Func<string, IPAddress[]> _addressesOf;
     private readonly ConcurrentDictionary<Key, Verdict> _cache = new();
+    private readonly Lock _gate = new();
+    private readonly Dictionary<string, Lookup> _lookups = new(MaxLookups, StringComparer.Ordinal);
 
     /// <summary>Creates the verifier.</summary>
     /// <param name="options">Bot detection options.</param>
@@ -74,6 +89,23 @@ public sealed class BotVerifier : IBotVerifier
         IOptions<BotDetectionOptions> options,
         TimeProvider timeProvider,
         ILogger<BotVerifier> logger)
+        : this(options, timeProvider, logger, static address => Dns.GetHostEntry(address).HostName, Dns.GetHostAddresses)
+    {
+    }
+
+    /// <summary>Creates the verifier over a DNS that the caller controls.</summary>
+    /// <param name="options">Bot detection options.</param>
+    /// <param name="timeProvider">Clock used for cache expiry and for the budget.</param>
+    /// <param name="logger">Logger.</param>
+    /// <param name="hostNameOf">Finds the host name of an address, and blocks until it is known.</param>
+    /// <param name="addressesOf">Finds the addresses of a host name, and blocks until they are known.</param>
+    /// <exception cref="ArgumentNullException">An argument is <see langword="null"/>.</exception>
+    internal BotVerifier(
+        IOptions<BotDetectionOptions> options,
+        TimeProvider timeProvider,
+        ILogger<BotVerifier> logger,
+        Func<string, string?> hostNameOf,
+        Func<string, IPAddress[]> addressesOf)
     {
         ArgumentNullException.ThrowIfNull(options);
         ArgumentNullException.ThrowIfNull(timeProvider);
@@ -82,6 +114,20 @@ public sealed class BotVerifier : IBotVerifier
         _options = options.Value;
         _timeProvider = timeProvider;
         _logger = logger;
+        _hostNameOf = hostNameOf;
+        _addressesOf = addressesOf;
+    }
+
+    /// <summary>How many lookups run at this moment, for diagnostics.</summary>
+    internal int RunningLookups
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _lookups.Count;
+            }
+        }
     }
 
     /// <inheritdoc />
@@ -118,47 +164,92 @@ public sealed class BotVerifier : IBotVerifier
             return cached.IsGenuine;
         }
 
-        bool genuine = await ConfirmAsync(crawlerName, address, suffixes, ct);
+        if (FindOrStart(key, normalized, suffixes) is not { } lookup)
+        {
+            return false;
+        }
 
-        Store(key, genuine, now);
-
-        return genuine;
+        try
+        {
+            return await lookup.WaitAsync(TimeSpan.FromMilliseconds(_options.VerificationTimeoutMilliseconds), _timeProvider, ct);
+        }
+        catch (Exception exception) when (exception is TimeoutException or OperationCanceledException)
+        {
+            EdgeLog.BotVerificationFailed(_logger, crawlerName, exception);
+            return false;
+        }
     }
 
     /// <summary>
-    /// Runs the reverse lookup and the forward confirmation under the configured time budget.
+    /// Returns the lookup that runs for this claim, or starts one.
+    /// </summary>
+    /// <returns>
+    /// <see langword="null"/> when no place is free, or when the lookup of the address is for the name of another crawler.
+    /// </returns>
+    private Task<bool>? FindOrStart(Key key, IPAddress address, string[] suffixes)
+    {
+        lock (_gate)
+        {
+            if (_lookups.TryGetValue(key.Address, out Lookup running))
+            {
+                return running.CrawlerName == key.CrawlerName ? running.Result : null;
+            }
+
+            if (_lookups.Count >= MaxLookups)
+            {
+                return null;
+            }
+
+            Task<bool> result = Task.Factory.StartNew(
+                () => Run(key, address, suffixes),
+                CancellationToken.None,
+                TaskCreationOptions.LongRunning | TaskCreationOptions.DenyChildAttach,
+                TaskScheduler.Default);
+            _lookups.Add(key.Address, new Lookup(key.CrawlerName, result));
+
+            return result;
+        }
+    }
+
+    /// <summary>Does one lookup, remembers its verdict, and then frees its place.</summary>
+    private bool Run(Key key, IPAddress address, string[] suffixes)
+    {
+        try
+        {
+            bool genuine = Confirm(key, address, suffixes);
+            Store(key, genuine, _timeProvider.GetUtcNow());
+
+            return genuine;
+        }
+        finally
+        {
+            lock (_gate)
+            {
+                _ = _lookups.Remove(key.Address);
+            }
+        }
+    }
+
+    /// <summary>
+    /// Runs the reverse lookup and the forward confirmation.
     /// </summary>
     [SuppressMessage(
         "Design",
         "CA1031:Do not catch general exception types",
         Justification = "A DNS failure of any kind must not fail the request. Every failure is logged and the branch " +
                         "returns false, which is the deny-by-default outcome.")]
-    private async ValueTask<bool> ConfirmAsync(
-        string crawlerName,
-        IPAddress address,
-        string[] suffixes,
-        CancellationToken ct)
+    private bool Confirm(Key key, IPAddress address, string[] suffixes)
     {
-        using var deadline = new CancellationTokenSource(
-            TimeSpan.FromMilliseconds(_options.VerificationTimeoutMilliseconds),
-            _timeProvider);
-
-        using var budget = CancellationTokenSource.CreateLinkedTokenSource(ct, deadline.Token);
-
         try
         {
-            IPHostEntry reverse = await Dns.GetHostEntryAsync(address.ToString(), budget.Token);
-
-            string? hostName = reverse.HostName;
+            string? hostName = _hostNameOf(key.Address);
 
             if (string.IsNullOrEmpty(hostName) || !MatchesSuffix(hostName, suffixes))
             {
                 return false;
             }
 
-            IPAddress[] forward = await Dns.GetHostAddressesAsync(hostName, budget.Token);
-
-            foreach (IPAddress candidate in forward)
+            foreach (IPAddress candidate in _addressesOf(hostName))
             {
                 if (candidate.Equals(address))
                 {
@@ -170,7 +261,7 @@ public sealed class BotVerifier : IBotVerifier
         }
         catch (Exception exception)
         {
-            EdgeLog.BotVerificationFailed(_logger, crawlerName, exception);
+            EdgeLog.BotVerificationFailed(_logger, key.CrawlerName, exception);
             return false;
         }
     }
@@ -226,4 +317,7 @@ public sealed class BotVerifier : IBotVerifier
 
     /// <summary>A cached verification result and the instant it stops being trusted.</summary>
     private readonly record struct Verdict(bool IsGenuine, DateTimeOffset ExpiresAt);
+
+    /// <summary>A lookup that runs, and for which crawler.</summary>
+    private readonly record struct Lookup(string CrawlerName, Task<bool> Result);
 }

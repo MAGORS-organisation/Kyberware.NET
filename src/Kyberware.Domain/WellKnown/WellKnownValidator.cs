@@ -57,7 +57,17 @@ public static class WellKnownValidator
         string? contentType,
         int statusCode,
         int redirectCount,
-        IReadOnlyList<string> expectedAppIds)
+        IReadOnlyList<string> expectedAppIds) =>
+        ValidateAasa(body, contentType, statusCode, redirectCount, expectedAppIds, StringComparer.OrdinalIgnoreCase);
+
+    /// <summary>The same check with a comparer of the caller, so that a test can count the comparisons.</summary>
+    internal static IReadOnlyList<WellKnownValidationIssue> ValidateAasa(
+        string? body,
+        string? contentType,
+        int statusCode,
+        int redirectCount,
+        IReadOnlyList<string> expectedAppIds,
+        IEqualityComparer<string> comparer)
     {
         var issues = new List<WellKnownValidationIssue>();
 
@@ -66,7 +76,7 @@ public static class WellKnownValidator
             return issues;
         }
 
-        List<string> declared;
+        HashSet<string> declared;
 
         try
         {
@@ -86,7 +96,7 @@ public static class WellKnownValidator
                 return issues;
             }
 
-            declared = CollectAppIds(details);
+            declared = CollectAppIds(details, comparer);
         }
         catch (Exception ex) when (IsAboutTheFile(ex))
         {
@@ -107,7 +117,7 @@ public static class WellKnownValidator
                     continue;
                 }
 
-                if (!ContainsInvariant(declared, expected.Trim()))
+                if (!declared.Contains(expected.Trim()))
                 {
                     issues.Add(new WellKnownValidationIssue(
                         ErrAppIdMismatch,
@@ -157,7 +167,19 @@ public static class WellKnownValidator
         int statusCode,
         int redirectCount,
         IReadOnlyList<string> expectedFingerprints,
-        IReadOnlyList<string> knownPlayFingerprints)
+        IReadOnlyList<string> knownPlayFingerprints) =>
+        ValidateAssetLinks(
+            body, contentType, statusCode, redirectCount, expectedFingerprints, knownPlayFingerprints, StringComparer.Ordinal);
+
+    /// <summary>The same check with a comparer of the caller, so that a test can count the comparisons.</summary>
+    internal static IReadOnlyList<WellKnownValidationIssue> ValidateAssetLinks(
+        string? body,
+        string? contentType,
+        int statusCode,
+        int redirectCount,
+        IReadOnlyList<string> expectedFingerprints,
+        IReadOnlyList<string> knownPlayFingerprints,
+        IEqualityComparer<string> comparer)
     {
         var issues = new List<WellKnownValidationIssue>();
 
@@ -166,7 +188,7 @@ public static class WellKnownValidator
             return issues;
         }
 
-        List<string> declared;
+        HashSet<string> declared;
 
         try
         {
@@ -182,7 +204,7 @@ public static class WellKnownValidator
                 return issues;
             }
 
-            declared = CollectFingerprints(document.RootElement);
+            declared = CollectFingerprints(document.RootElement, comparer);
 
             if (declared.Count == 0)
             {
@@ -216,7 +238,7 @@ public static class WellKnownValidator
                     continue;
                 }
 
-                if (!declared.Contains(normalized, StringComparer.Ordinal))
+                if (!declared.Contains(normalized))
                 {
                     issues.Add(new WellKnownValidationIssue(
                         ErrAppIdMismatch,
@@ -352,9 +374,10 @@ public static class WellKnownValidator
         return mediaType.Trim().Equals(WellKnownDocument.JsonContentType, StringComparison.OrdinalIgnoreCase);
     }
 
-    private static List<string> CollectAppIds(JsonElement details)
+    /// <remarks>A set, because the domain decides how many entries the file has: a list would cost the square of its size.</remarks>
+    private static HashSet<string> CollectAppIds(JsonElement details, IEqualityComparer<string> comparer)
     {
-        var appIds = new List<string>();
+        var appIds = new HashSet<string>(comparer);
 
         foreach (JsonElement detail in details.EnumerateArray())
         {
@@ -369,7 +392,7 @@ public static class WellKnownValidator
                 {
                     if (appId.ValueKind == JsonValueKind.String && appId.GetString() is { Length: > 0 } value)
                     {
-                        appIds.Add(value);
+                        appIds.Add(value.Trim());
                     }
                 }
             }
@@ -379,16 +402,17 @@ public static class WellKnownValidator
                 && singular.ValueKind == JsonValueKind.String
                 && singular.GetString() is { Length: > 0 } legacy)
             {
-                appIds.Add(legacy);
+                appIds.Add(legacy.Trim());
             }
         }
 
         return appIds;
     }
 
-    private static List<string> CollectFingerprints(JsonElement statements)
+    /// <remarks>A set for the same reason as in <see cref="CollectAppIds"/>.</remarks>
+    private static HashSet<string> CollectFingerprints(JsonElement statements, IEqualityComparer<string> comparer)
     {
-        var fingerprints = new List<string>();
+        var fingerprints = new HashSet<string>(comparer);
 
         foreach (JsonElement statement in statements.EnumerateArray())
         {
@@ -422,7 +446,7 @@ public static class WellKnownValidator
 
                 string normalized = NormalizeFingerprint(fingerprint.GetString());
 
-                if (normalized.Length > 0 && !fingerprints.Contains(normalized, StringComparer.Ordinal))
+                if (normalized.Length > 0)
                 {
                     fingerprints.Add(normalized);
                 }
@@ -443,19 +467,6 @@ public static class WellKnownValidator
         {
             if (entry.ValueKind == JsonValueKind.String
                 && string.Equals(entry.GetString(), HandleAllUrlsRelation, StringComparison.Ordinal))
-            {
-                return true;
-            }
-        }
-
-        return false;
-    }
-
-    private static bool ContainsInvariant(List<string> values, string candidate)
-    {
-        foreach (string value in values)
-        {
-            if (string.Equals(value.Trim(), candidate, StringComparison.OrdinalIgnoreCase))
             {
                 return true;
             }

@@ -81,6 +81,7 @@ public static class WorkersServiceCollectionExtensions
         // The operator names the GeoIP source, but the source decides where its redirect points. So this
         // client has the same guard as the ones for customer URLs, and a mirror in the operator's own
         // network needs AllowPrivateSource.
+        services.AddPublicHostResolver();
         services.AddHttpClient(GeoIpDatabaseUpdater.HttpClientName, static client =>
         {
             client.DefaultRequestHeaders.UserAgent.ParseAdd("kyberware-control/1.0 (+https://kyberware.net)");
@@ -92,6 +93,7 @@ public static class WorkersServiceCollectionExtensions
         {
             SocketsHttpHandler handler = PublicEndpointGuard.CreateHandler(
                 TimeSpan.FromSeconds(10),
+                provider.GetRequiredService<PublicHostResolver>(),
                 provider.GetRequiredService<IOptions<WorkerOptions>>().Value.GeoIpUpdate.AllowPrivateSource);
 
             // The checksum and the size limit are about the file as the source publishes it.

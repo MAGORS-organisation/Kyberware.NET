@@ -203,6 +203,11 @@ internal static class StatsBreakdownCommand
             output.Warning(StatsNotices.Top(dimension, shown, rows.Count));
         }
 
+        if (rows.Take(shown).Any(row => row.ValuesTruncated is true))
+        {
+            output.Warning(StatsNotices.MissingAmounts);
+        }
+
         if (dimension.DescribesVisitor && rows.Count == 1 && string.Equals(rows[0].Key, "unknown", StringComparison.Ordinal))
         {
             output.Info(StatsNotices.ConsentDimension);

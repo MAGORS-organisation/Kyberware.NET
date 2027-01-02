@@ -14,14 +14,16 @@ export function getInstance(): KyberwareClient | null {
   return instance;
 }
 
-function warn(message: string, error?: unknown): void {
-  (globalThis as { console?: { warn?: (...a: unknown[]) => void } }).console?.warn?.('[kyberware]', message, error);
+function warn(message: string, ...details: unknown[]): void {
+  (globalThis as { console?: { warn?: (...a: unknown[]) => void } }).console?.warn?.('[kyberware]', message, ...details);
 }
 
 function parseBanner(raw: string | null, doc: Document): SmartBannerOptions | undefined {
   if (raw === null || raw === '' || raw === 'false') return undefined;
+  // An element with the name `title` takes the place of the text.
+  const title: unknown = doc.title;
   const defaults: SmartBannerOptions = {
-    appName: doc.title,
+    appName: typeof title === 'string' ? title : '',
     openUrl: (globalThis as { location?: { href?: string } }).location?.href ?? '',
   };
   if (raw === 'true') return defaults;
@@ -39,12 +41,19 @@ function parseBanner(raw: string | null, doc: Document): SmartBannerOptions | un
   return undefined;
 }
 
-/** Create the client from `<script data-endpoint data-sdk-key …>`. Idempotent. */
+/**
+ * Create the client from the attributes of the script element that runs,
+ * `<script data-endpoint data-sdk-key …>`. Idempotent.
+ */
 export function boot(doc: Document | undefined = (globalThis as { document?: Document }).document): KyberwareClient | null {
   if (instance !== null || doc === undefined) return instance;
-  const current = doc.currentScript;
-  const script = current?.hasAttribute('data-sdk-key') ? current : doc.querySelector('script[data-sdk-key]');
-  if (script === null) return null;
+  // The getter of the prototype: `doc.currentScript` can be an element of the page with this name.
+  const script = Reflect.get(Document.prototype, 'currentScript', doc) as Element | null;
+  // Not `instanceof`: a page can create the element and add it to a frame, which has classes of its own.
+  if (script?.localName !== 'script') {
+    warn('not started: no script element runs, for example with type="module"');
+    return null;
+  }
   const endpoint = script.getAttribute('data-endpoint');
   const sdkKey = script.getAttribute('data-sdk-key');
   if (endpoint === null || sdkKey === null) return null;

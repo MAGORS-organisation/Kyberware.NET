@@ -333,7 +333,7 @@ internal static class StatsExportCommand
         return query;
     }
 
-    /// <summary>Sends the export request and maps its refusals.</summary>
+    /// <summary>Sends the export request, waits out a rate limit, and maps the other refusals.</summary>
     /// <param name="api">The API client.</param>
     /// <param name="query">The query parameters.</param>
     /// <param name="mediaType">The media type of the file.</param>
@@ -348,7 +348,8 @@ internal static class StatsExportCommand
         try
         {
             // The type of an error too: without it, 1.0.0-a3 leaves the trace_id out, and nothing says that the server is too old.
-            return await ApiDownload.GetAsync(api, AnalyticsApi.Export, query, mediaType + ", application/problem+json", cancellationToken);
+            return await ApiDownload.GetAsync(
+                api, AnalyticsApi.Export, query, mediaType + ", application/problem+json", cancellationToken, retryOnRateLimit: true);
         }
         catch (KyberwareApiException ex) when (ex.StatusCode == 403)
         {

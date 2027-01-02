@@ -170,7 +170,7 @@
         "referrer_template": {
           "type": "string",
           "maxLength": 2048,
-          "description": "Play Install Referrer template; {click_id} and the UTM placeholders are substituted. When the encoded text has more than 500 characters, the edge node leaves out the last pairs, but never the one with the click identifier."
+          "description": "Play Install Referrer template; {click_id} and the UTM placeholders are substituted. When the encoded text has more than 500 characters, the edge node leaves out the last pairs, but never the one with the click identifier. It always leaves out a dl_cid pair that alone has more than 500 characters."
         },
         "interstitial": { "type": "string", "enum": ["auto", "always", "never"] }
       }

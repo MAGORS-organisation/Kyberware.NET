@@ -1,5 +1,6 @@
 using System.Data.Common;
 using System.Diagnostics.CodeAnalysis;
+using System.Runtime.CompilerServices;
 
 using ClickHouse.Client.ADO;
 
@@ -144,6 +145,9 @@ public sealed partial class ClickHouseClickAnalyticsStore : IClickAnalyticsStore
 
         ClickHouseParameterSet parameters = new();
         parameters.Add("rowLimit", "UInt32", (uint)Math.Clamp(query.Limit, 1, AnalyticsLimits.MaxExportRows));
+        parameters.Add("currencies", "Array(String)", CurrencyCodes.Known.ToArray());
+        parameters.Add("amountsPerKey", "UInt32", (uint)AnalyticsLimits.MaxAmountsPerKey);
+        parameters.Add("amountsPerReport", "UInt32", (uint)AnalyticsLimits.MaxBreakdownAmounts);
 
         string clickWhere = BuildClickFilter(query, "e", parameters);
         string attributedWhere = BuildClickFilter(query, "ce", parameters);
@@ -155,10 +159,10 @@ public sealed partial class ClickHouseClickAnalyticsStore : IClickAnalyticsStore
         // install whose click falls outside the reported range is therefore not counted here; the
         // funnel, which counts installs by their own timestamp, is the report that answers that.
         //
-        // The amounts go the same way as in the PostgreSQL provider: an SDK event names no click, so it
-        // belongs to the click of the attribution of its installation. No alias has the name of a
-        // column in these tables, because ClickHouse can read the alias in place of the column. A LEFT
-        // JOIN fills a missing row with the default of each type: an empty text, and NULL for a Nullable.
+        // The amounts go the same way as in the PostgreSQL provider, and they have the same limits: an
+        // SDK event names no click, so it belongs to the click of the attribution of its installation. No
+        // alias has the name of a column in these tables, because ClickHouse can read the alias in place of
+        // the column. A LEFT JOIN fills a missing row with the default of each type: an empty text, and NULL for a Nullable.
         string sql = $$"""
             WITH
             attributed AS
@@ -214,25 +218,53 @@ public sealed partial class ClickHouseClickAnalyticsStore : IClickAnalyticsStore
                   AND s.occurred_at >= fromUnixTimestamp64Milli({fromMs:Int64}, 'UTC')
                   AND s.occurred_at >= t.clicked_at
                 GROUP BY amount_key, amount_currency
+            ),
+            numbered AS
+            (
+                SELECT amount_key, amount_currency, amount, place, amount_count
+                FROM
+                (
+                    SELECT amount_key,
+                           amount_currency,
+                           amount,
+                           toInt64(row_number() OVER (
+                               PARTITION BY amount_key
+                               ORDER BY has({currencies:Array(String)}, toString(amount_currency)) DESC, abs(amount) DESC, amount_currency ASC)) AS place,
+                           toInt64(count() OVER (PARTITION BY amount_key)) AS amount_count
+                    FROM amounts
+                )
+                WHERE place <= {amountsPerKey:UInt32}
             )
-            SELECT r.key, r.clicks, r.installs, v.amount_currency, v.amount
-            FROM ranked AS r
-            LEFT JOIN amounts AS v ON v.amount_key = r.key
-            ORDER BY r.clicks DESC, r.key ASC
+            SELECT key, clicks, installs, amount_currency, amount, amount_count
+            FROM
+            (
+                SELECT r.key AS key,
+                       r.clicks AS clicks,
+                       r.installs AS installs,
+                       v.amount_currency AS amount_currency,
+                       v.amount AS amount,
+                       v.amount_count AS amount_count
+                FROM ranked AS r
+                LEFT JOIN numbered AS v ON v.amount_key = r.key
+                ORDER BY greatest(v.place, 1) ASC, r.clicks DESC, r.key ASC
+                LIMIT {amountsPerReport:UInt32}
+            )
+            ORDER BY clicks DESC, key ASC
             """;
 
-        IReadOnlyList<(string Key, long Clicks, long Installs, string? Currency, decimal? Value)> rows = await QueryAsync(
-            sql,
-            parameters,
-            static reader => (
-                reader.GetString(0),
-                reader.GetInt64(1),
-                reader.GetInt64(2),
-                reader.GetValue(3) is string { Length: > 0 } currency ? currency : null,
-                reader.IsDBNull(4) ? (decimal?)null : reader.GetDecimal(4)),
+        return await BreakdownRow.ReadAsync(
+            ReadAsync(
+                sql,
+                parameters,
+                static reader => new BreakdownAmount(
+                    reader.GetString(0),
+                    reader.GetInt64(1),
+                    reader.GetInt64(2),
+                    reader.GetValue(3) is string { Length: > 0 } currency ? currency : null,
+                    reader.IsDBNull(4) ? null : reader.GetDecimal(4),
+                    reader.GetInt64(5)),
+                ct),
             ct);
-
-        return BreakdownRow.Group(rows);
     }
 
     /// <inheritdoc />
@@ -612,6 +644,20 @@ public sealed partial class ClickHouseClickAnalyticsStore : IClickAnalyticsStore
     {
         List<T> rows = [];
 
+        await foreach (T row in ReadAsync(sql, parameters, map, ct))
+        {
+            rows.Add(row);
+        }
+
+        return rows;
+    }
+
+    private async IAsyncEnumerable<T> ReadAsync<T>(
+        string sql,
+        ClickHouseParameterSet parameters,
+        Func<DbDataReader, T> map,
+        [EnumeratorCancellation] CancellationToken ct)
+    {
         await using ClickHouseConnection connection = await _connections.OpenAsync(ct);
         using ClickHouseCommand command = connection.CreateCommand();
 
@@ -623,10 +669,8 @@ public sealed partial class ClickHouseClickAnalyticsStore : IClickAnalyticsStore
 
         while (await reader.ReadAsync(ct))
         {
-            rows.Add(map(reader));
+            yield return map(reader);
         }
-
-        return rows;
     }
 
     [LoggerMessage(

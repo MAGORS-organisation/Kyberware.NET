@@ -228,7 +228,7 @@ public sealed class OidcTokenSourceTests
     {
         using Rig rig = new();
         await rig.SeedAsync(OldAccess, OidcFixtures.RefreshToken, Now.AddSeconds(10));
-        string huge = OidcFixtures.Jwt(new JsonObject { ["sub"] = "huge", ["pad"] = new string('p', OidcConstants.MaxTokenCharacters) });
+        string huge = OidcFixtures.Jwt(new JsonObject { ["aud"] = OidcFixtures.Audience, ["pad"] = new string('p', OidcConstants.MaxTokenCharacters) });
         rig.Answer(() => OidcFixtures.Json(HttpStatusCode.OK, OidcFixtures.TokenAnswer(huge)));
 
         string token = await rig.Source().GetAsync(rig.Log, TestContext.Current.CancellationToken);
@@ -342,6 +342,26 @@ public sealed class OidcTokenSourceTests
         Assert.Equal(
             "Run the command where the keyring is available, for example in a desktop session, or set KYBERWARE_API_KEY.",
             error.Hint);
+    }
+
+    [Fact]
+    public async Task A_renewal_uses_no_token_for_another_audience_than_the_recorded_one()
+    {
+        using Rig rig = new();
+        await new OidcSessionStore(rig.Store, "staging").WriteAsync(
+            new OidcSession(OidcFixtures.SessionId, OldAccess, OidcFixtures.RefreshToken, Now.AddSeconds(59)),
+            TestContext.Current.CancellationToken);
+        rig.Answer(() => OidcFixtures.Json(HttpStatusCode.OK, OidcFixtures.TokenAnswer(OidcFixtures.AccessToken(audience: "other-api"))));
+
+        CliException refused = await Assert.ThrowsAsync<CliException>(
+            () => rig.Source(profile: "staging").GetAsync(rig.Log, TestContext.Current.CancellationToken));
+
+        Assert.Equal(ExitCodes.Unauthorized, refused.ExitCode);
+        Assert.Equal(
+            "The identity provider issued a token for other-api, but the recorded sign-in is for " + OidcFixtures.Audience
+                + ". The CLI client did not use this token.",
+            refused.Message);
+        Assert.Equal("Sign in again with `kyberware login --profile staging`.", refused.Hint);
     }
 
     [Fact]

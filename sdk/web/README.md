@@ -1,7 +1,7 @@
 # Kyberware Web SDK
 
 **Audience:** developers of websites. You do not need experience with Kyberware.
-**Purpose:** this guide says how to add the SDK (`@kyberware/web`) to a website, how to use it, and how to remove it.
+**Purpose:** this guide says how to add the SDK (`@magors/kyberware-web`) to a website, how to use it, and how to remove it.
 
 License: MIT. Version `1.0.0-a3`, an alpha.
 
@@ -66,7 +66,7 @@ The package is not on npm yet. Each release from `1.0.0-b1` on has it as a file.
 1. Download the package into the folder of your project. In Windows PowerShell 5.1, write `curl.exe` in place of `curl`.
 
    ```sh
-   curl -fsSLO https://github.com/MAGORS-organisation/Kyberware.NET/releases/download/v1.0.0-a3/kyberware-web-1.0.0-a3.tgz
+   curl -fsSLO https://github.com/MAGORS-organisation/Kyberware.NET/releases/download/v1.0.0-a3/magors-kyberware-web-1.0.0-a3.tgz
    ```
 
 2. Check the signature of the package, as
@@ -78,19 +78,19 @@ The package is not on npm yet. Each release from `1.0.0-b1` on has it as a file.
 1. Install the package:
 
    ```sh
-   npm install ./kyberware-web-1.0.0-a3.tgz
+   npm install ./magors-kyberware-web-1.0.0-a3.tgz
    ```
 
-2. If your `.gitignore` has the line `*.tgz`, add the line `!kyberware-web-*.tgz` below it.
+2. If your `.gitignore` has the line `*.tgz`, add the line `!magors-kyberware-web-*.tgz` below it.
 3. Add the file to your version control. Each computer that builds your site needs it.
-4. **Verification:** Run `npm ls @kyberware/web`. The output must have the version of this guide.
+4. **Verification:** Run `npm ls @magors/kyberware-web`. The output must have the version of this guide.
 
 **Without a bundler,** continue with these steps:
 
 1. Unpack the package:
 
    ```sh
-   tar -xzf kyberware-web-1.0.0-a3.tgz
+   tar -xzf magors-kyberware-web-1.0.0-a3.tgz
    ```
 
 2. Copy the file `package/dist/kyberware.global.js` to your own server.
@@ -106,7 +106,7 @@ The SDK sends nothing to Kyberware before the visitor gives a consent.
 1. Create the client in a module of your site, for example `kyberware.ts`:
 
    ```ts
-   import { createKyberware } from '@kyberware/web';
+   import { createKyberware } from '@magors/kyberware-web';
 
    export const kyberware = createKyberware({
      endpoint: 'https://go.example.com',
@@ -130,6 +130,24 @@ script:
   const kyberware = Kyberware.getInstance();
 </script>
 ```
+
+The SDK reads the attributes only from the script element that runs. An element of the page with other values has no
+effect.
+
+- **`async` and `defer`:** you can use them. The second script can then run before the SDK, so call
+  `Kyberware.getInstance()` in the `load` event of the page.
+- **`type="module"`:** do not use it. The browser then does not tell the SDK which script runs, and the page does not get
+  the object `Kyberware`. The SDK starts nothing, and the console shows one warning.
+- **Tag manager:** some tag managers remove the attributes of a script. In this case, let the tag manager run this code:
+
+  ```js
+  const script = document.createElement('script');
+  script.src = '/vendor/kyberware.global.js';
+  script.dataset.endpoint = 'https://go.example.com';
+  script.dataset.sdkKey = 'kybsdk_…';
+  script.onload = () => console.log(Kyberware.getInstance().version);
+  document.head.append(script);
+  ```
 
 The object `Kyberware` also has the names that the examples import, for example `Kyberware.isDeterministic()`. No
 attribute of the script gives a consent. Use `setConsent()` for this ([Consent and Privacy](#consent-and-privacy)).
@@ -191,7 +209,7 @@ from it.
 1. Add this function to your site, for example in `short-link.ts`:
 
    ```ts
-   import { KyberwareError, isDeterministic } from '@kyberware/web';
+   import { KyberwareError, isDeterministic } from '@magors/kyberware-web';
    import { kyberware } from './kyberware';
 
    export async function findShortLink(): Promise<void> {
@@ -238,10 +256,16 @@ off: without it, the control plane compares the network and the version of the o
 A login hint connects a click with an account. When the same user signs in to your app later, the app finds the short
 link with it.
 
-> **CAUTION — Personal Data:** The SDK sends the login key to the control plane. Do not use an e-mail address or a user
-> ID as the key. Use a hash that only your server can calculate, for example an HMAC of the user ID.
+> **WARNING — Wrong Match:** The login key is a secret of the account. A person who can calculate it can connect an
+> installation of this account with a different short link. A plain hash of an e-mail address or of a user number is not
+> sufficient, because each person can calculate it. The control plane cannot check this. Make the key only on your
+> server, as an HMAC of the user ID. The secret key of the HMAC must be in no app and on no page.
 
-1. Calculate the login key of the account on your own server. Your app needs the same key later.
+> **CAUTION — Personal Data:** The SDK sends the login key to the control plane. Never use an e-mail address or a user
+> ID as the key.
+
+1. Calculate the login key of the account on your own server. Give it only to the person who is signed in. Your app needs
+   the same key later.
 
    > **CAUTION — Lost Match:** A click counts for one installation only, and the browser of the visitor is an
    > installation too. If your page calls `resolve()`, the browser gets the click of `dl_cid`, and your app gets no match

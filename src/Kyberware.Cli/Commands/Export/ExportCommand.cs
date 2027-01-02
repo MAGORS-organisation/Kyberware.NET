@@ -250,7 +250,7 @@ internal sealed class ExportCommand
             LocalFiles.SaveElsewhereHint);
     }
 
-    /// <summary>Requests the archive.</summary>
+    /// <summary>Requests the archive. While another export of the workspace runs, the server refuses it, so a rate limit is waited out.</summary>
     /// <param name="api">The API client.</param>
     /// <param name="cancellationToken">Cancels the request.</param>
     /// <returns>The download, which the caller disposes.</returns>
@@ -263,7 +263,7 @@ internal sealed class ExportCommand
     {
         try
         {
-            return await ApiDownload.GetAsync(api, ExportApi.Tenant, null, ExportApi.Accept, cancellationToken);
+            return await ApiDownload.GetAsync(api, ExportApi.Tenant, null, ExportApi.Accept, cancellationToken, retryOnRateLimit: true);
         }
         catch (KyberwareApiException ex) when (ex.StatusCode == 403)
         {

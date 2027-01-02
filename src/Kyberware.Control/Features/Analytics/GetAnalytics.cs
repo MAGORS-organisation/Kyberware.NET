@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using System.ComponentModel.DataAnnotations;
 using Kyberware.Analytics.Postgres;
+using Kyberware.Control.Infrastructure;
 using Kyberware.Domain.Analytics;
 using Kyberware.Domain.Contracts;
 using Kyberware.Domain.Ports;
@@ -25,6 +26,10 @@ namespace Kyberware.Control.Features.Analytics;
 /// Every query is tenant scoped by the binder and bot-excluded by default. Neither is a per-handler
 /// decision; see <see cref="AnalyticsQueryBinder"/> for why.
 /// </para>
+/// <para>
+/// Each handler holds a place of the <see cref="AnalyticsGate"/> during its queries. The report counts for its tenant until the
+/// client has the answer.
+/// </para>
 /// </remarks>
 public static class GetAnalytics
 {
@@ -35,6 +40,7 @@ public static class GetAnalytics
     /// <param name="grain">The bucket size: <c>hour</c>, <c>day</c>, <c>week</c> or <c>month</c>. Default: <c>day</c>.</param>
     /// <param name="context">The request.</param>
     /// <param name="store">The analytics store.</param>
+    /// <param name="gate">Limits how many reports run at the same time.</param>
     /// <param name="timeProvider">Clock.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>200 with the buckets and the totals, or a problem document.</returns>
@@ -44,10 +50,12 @@ public static class GetAnalytics
         [FromQuery(Name = "grain"), DefaultValue(AnalyticsQueryBinder.DefaultGrain)] string? grain,
         HttpContext context,
         IClickAnalyticsStore store,
+        AnalyticsGate gate,
         TimeProvider timeProvider,
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(store);
+        ArgumentNullException.ThrowIfNull(gate);
 
         AnalyticsQueryBinding binding = AnalyticsQueryBinder.Bind(report, context, timeProvider, grain);
 
@@ -56,8 +64,17 @@ public static class GetAnalytics
             return binding.Problem!;
         }
 
+        WorkPlace? place = await gate.EnterReportAsync(query.TenantId, cancellationToken);
+
+        if (place is null)
+        {
+            return AnalyticsGate.TooManyReports();
+        }
+
+        context.Response.RegisterForDispose(place);
         IReadOnlyList<TimeSeriesPoint> points = await store.GetTimeSeriesAsync(query, cancellationToken);
         FunnelSummary totals = await store.GetFunnelAsync(query, cancellationToken);
+        place.EndSharedPart();
 
         return TypedResults.Json(
             new TimeSeriesResponse
@@ -77,6 +94,7 @@ public static class GetAnalytics
     /// <param name="limit">The most rows.</param>
     /// <param name="context">The request.</param>
     /// <param name="store">The analytics store.</param>
+    /// <param name="gate">Limits how many reports run at the same time.</param>
     /// <param name="timeProvider">Clock.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>200 with the rows, or a problem document.</returns>
@@ -89,10 +107,12 @@ public static class GetAnalytics
         [FromQuery(Name = "limit"), Range(1, AnalyticsLimits.MaxBreakdownRows), DefaultValue(AnalyticsLimits.DefaultBreakdownRows)] int? limit,
         HttpContext context,
         IClickAnalyticsStore store,
+        AnalyticsGate gate,
         TimeProvider timeProvider,
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(store);
+        ArgumentNullException.ThrowIfNull(gate);
 
         if (!AnalyticsQueryBinder.TryResolveDimension(dimension, out string resolved, out IResult? problem))
         {
@@ -110,7 +130,16 @@ public static class GetAnalytics
             return binding.Problem!;
         }
 
+        WorkPlace? place = await gate.EnterReportAsync(query.TenantId, cancellationToken);
+
+        if (place is null)
+        {
+            return AnalyticsGate.TooManyReports();
+        }
+
+        context.Response.RegisterForDispose(place);
         IReadOnlyList<BreakdownRow> rows = await store.GetBreakdownAsync(query, resolved, cancellationToken);
+        place.EndSharedPart();
 
         return TypedResults.Json(
             new BreakdownResponse
@@ -127,6 +156,7 @@ public static class GetAnalytics
     /// <param name="report">The period and the filters.</param>
     /// <param name="context">The request.</param>
     /// <param name="store">The analytics store.</param>
+    /// <param name="gate">Limits how many reports run at the same time.</param>
     /// <param name="timeProvider">Clock.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>200 with the summary, or a problem document.</returns>
@@ -135,10 +165,12 @@ public static class GetAnalytics
         [AsParameters] ReportQuery report,
         HttpContext context,
         IClickAnalyticsStore store,
+        AnalyticsGate gate,
         TimeProvider timeProvider,
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(store);
+        ArgumentNullException.ThrowIfNull(gate);
 
         AnalyticsQueryBinding binding = AnalyticsQueryBinder.Bind(report, context, timeProvider);
 
@@ -147,7 +179,16 @@ public static class GetAnalytics
             return binding.Problem!;
         }
 
+        WorkPlace? place = await gate.EnterReportAsync(query.TenantId, cancellationToken);
+
+        if (place is null)
+        {
+            return AnalyticsGate.TooManyReports();
+        }
+
+        context.Response.RegisterForDispose(place);
         FunnelSummary summary = await store.GetFunnelAsync(query, cancellationToken);
+        place.EndSharedPart();
 
         return TypedResults.Json(summary, AnalyticsJsonContext.Default.FunnelSummary);
     }
@@ -163,6 +204,7 @@ public static class GetAnalytics
     /// <param name="platform">Only this platform: <c>ios</c>, <c>android</c>, <c>desktop</c>, <c>other</c>, <c>bot</c> or <c>unknown</c>.</param>
     /// <param name="context">The request.</param>
     /// <param name="store">The analytics store.</param>
+    /// <param name="gate">Limits how many reports run at the same time.</param>
     /// <param name="timeProvider">Clock.</param>
     /// <param name="cancellationToken">Cancellation token.</param>
     /// <returns>200 with the split, or a problem document.</returns>
@@ -175,10 +217,12 @@ public static class GetAnalytics
         [FromQuery(Name = "platform")] string? platform,
         HttpContext context,
         IClickAnalyticsStore store,
+        AnalyticsGate gate,
         TimeProvider timeProvider,
         CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(store);
+        ArgumentNullException.ThrowIfNull(gate);
 
         AnalyticsQueryBinding binding = AnalyticsQueryBinder.Bind(
             new ReportQuery(from, to, linkId, campaignId, null, platform, null),
@@ -190,7 +234,16 @@ public static class GetAnalytics
             return binding.Problem!;
         }
 
+        WorkPlace? place = await gate.EnterReportAsync(query.TenantId, cancellationToken);
+
+        if (place is null)
+        {
+            return AnalyticsGate.TooManyReports();
+        }
+
+        context.Response.RegisterForDispose(place);
         IReadOnlyList<MatchTypeSummary> rows = await store.GetMatchTypesAsync(query, cancellationToken);
+        place.EndSharedPart();
 
         return TypedResults.Json(
             AttributionQuality.From(rows),

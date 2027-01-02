@@ -11,7 +11,7 @@ namespace Kyberware.Control.Features.Webhooks;
 /// </summary>
 /// <remarks>
 /// <para>
-/// Two signatures over the same bytes, in two slots, for two different readers.
+/// Two signatures, in two slots, for two different readers.
 /// </para>
 /// <list type="bullet">
 ///   <item>
@@ -39,12 +39,19 @@ namespace Kyberware.Control.Features.Webhooks;
 /// one rather than being retrofitted.
 /// </para>
 /// <para>
-/// <b>What is signed.</b> The signing input is the ASCII decimal Unix timestamp, a full stop, and
-/// then the response body <em>exactly as transmitted</em>: <c>t + "." + body</c>. The body bytes
+/// <b>What is signed.</b> <c>v1</c> signs the ASCII decimal Unix timestamp, a full stop, and
+/// then the response body <em>exactly as transmitted</em>: <c>t + "." + body</c>. <c>v2</c> has the
+/// identifier of the webhook between the two: <c>t + "." + webhook id + "." + body</c>. The body bytes
 /// are the bytes stored in the outbox and handed to the HTTP client unchanged, so a retry
 /// reproduces them byte for byte and a modified body fails verification. Binding the
 /// timestamp into the signed material is what stops a captured delivery from being replayed with a
 /// fresh <c>t</c>: rewriting it invalidates both signatures.
+/// </para>
+/// <para>
+/// <b>Why <c>v2</c> names the webhook.</b> The secret of <c>v1</c> belongs to one webhook. The key of <c>v2</c> belongs to
+/// the instance, and all tenants share it, so the signed bytes must say for whom the delivery is. A request never
+/// carries the identifier: the receiver takes the one that it stored, because an identifier from the request would
+/// prove nothing. Each further slot with a key of the instance signs the bytes of <see cref="BuildRecipientSigningInput"/>.
 /// </para>
 /// </remarks>
 public static class WebhookSignature
@@ -83,6 +90,7 @@ public static class WebhookSignature
     /// <summary>
     /// Builds the value of <see cref="SignatureHeader"/> for one delivery.
     /// </summary>
+    /// <param name="webhookId">The webhook that gets the delivery.</param>
     /// <param name="body">The exact bytes that will be transmitted as the request body.</param>
     /// <param name="secret">The subscription's shared secret, in the clear.</param>
     /// <param name="signer">Signer for the asymmetric slot, or <see langword="null"/> when the
@@ -92,6 +100,7 @@ public static class WebhookSignature
     /// <returns>The header value.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="secret"/> is <see langword="null"/>.</exception>
     public static string Create(
+        Guid webhookId,
         ReadOnlySpan<byte> body,
         byte[] secret,
         ISigner? signer,
@@ -100,7 +109,7 @@ public static class WebhookSignature
         ArgumentNullException.ThrowIfNull(secret);
 
         long unixSeconds = timestamp.ToUnixTimeSeconds();
-        byte[] signingInput = BuildSigningInput(unixSeconds, body);
+        byte[] signingInput = BuildSymmetricSigningInput(unixSeconds, body);
 
         Span<byte> hmac = stackalloc byte[SHA256.HashSizeInBytes];
         HMACSHA256.HashData(secret, signingInput, hmac);
@@ -115,7 +124,7 @@ public static class WebhookSignature
         if (signer is not null)
         {
             builder.Append(", v2=")
-                .Append(Convert.ToBase64String(signer.Sign(signingInput)))
+                .Append(Convert.ToBase64String(signer.Sign(BuildRecipientSigningInput(unixSeconds, webhookId, body))))
                 .Append(", kid=")
                 .Append(signer.KeyId);
         }
@@ -171,7 +180,7 @@ public static class WebhookSignature
             return false;
         }
 
-        byte[] signingInput = BuildSigningInput(parsed.UnixSeconds, body);
+        byte[] signingInput = BuildSymmetricSigningInput(parsed.UnixSeconds, body);
 
         Span<byte> expected = stackalloc byte[SHA256.HashSizeInBytes];
         HMACSHA256.HashData(secret, signingInput, expected);
@@ -245,11 +254,28 @@ public static class WebhookSignature
         return true;
     }
 
-    /// <summary>Builds the bytes both slots sign: <c>t + "." + body</c>.</summary>
+    /// <summary>
+    /// Builds the bytes that a slot with a key of the instance signs: <c>t + "." + webhook id + "." + body</c>. The identifier
+    /// has the form of the API: lower case, with hyphens.
+    /// </summary>
     /// <param name="unixSeconds">The timestamp carried in the header.</param>
+    /// <param name="webhookId">The webhook that gets the delivery.</param>
     /// <param name="body">The transmitted body.</param>
     /// <returns>The signing input.</returns>
-    private static byte[] BuildSigningInput(long unixSeconds, ReadOnlySpan<byte> body)
+    internal static byte[] BuildRecipientSigningInput(long unixSeconds, Guid webhookId, ReadOnlySpan<byte> body)
+    {
+        Span<byte> recipient = stackalloc byte[37];
+        _ = webhookId.TryFormat(recipient, out _, "D");
+        recipient[^1] = Separator;
+
+        return BuildSigningInput(unixSeconds, recipient, body);
+    }
+
+    /// <summary>Builds the bytes that <c>v1</c> signs: <c>t + "." + body</c>.</summary>
+    private static byte[] BuildSymmetricSigningInput(long unixSeconds, ReadOnlySpan<byte> body) =>
+        BuildSigningInput(unixSeconds, [], body);
+
+    private static byte[] BuildSigningInput(long unixSeconds, ReadOnlySpan<byte> recipient, ReadOnlySpan<byte> body)
     {
         Span<byte> timestamp = stackalloc byte[20];
 
@@ -260,11 +286,12 @@ public static class WebhookSignature
             throw new InvalidOperationException("The delivery timestamp could not be formatted.");
         }
 
-        byte[] input = new byte[written + 1 + body.Length];
+        byte[] input = new byte[written + 1 + recipient.Length + body.Length];
 
         timestamp[..written].CopyTo(input);
         input[written] = Separator;
-        body.CopyTo(input.AsSpan(written + 1));
+        recipient.CopyTo(input.AsSpan(written + 1));
+        body.CopyTo(input.AsSpan(written + 1 + recipient.Length));
 
         return input;
     }

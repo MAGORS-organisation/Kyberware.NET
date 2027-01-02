@@ -1,5 +1,5 @@
 # =============================================================================
-# Web SDK (sdk/web, @kyberware/web) — lint, typecheck, build, test, bundle-size budget, package.
+# Web SDK (sdk/web, @magors/kyberware-web) — lint, typecheck, build, test, bundle-size budget, package.
 #
 # Path-filtered. release.yml calls this file too, so a release has what is checked here: the artifact sdk-package-web
 # becomes a file of the GitHub release, and publish-sdks.yml gives the same file to npm. The output sha256 belongs to the
@@ -94,7 +94,7 @@ jobs:
           mkdir package
           npm pack --ignore-scripts --pack-destination package
           version="$(node -p "require('./package.json').version")"
-          archive="package/kyberware-web-$version.tgz"
+          archive="package/magors-kyberware-web-$version.tgz"
           python3 ../../.github/scripts/sdk-package.py web "$archive" --version "$version"
           sha256="$(sha256sum "$archive" | cut -d ' ' -f 1)"
           { echo "archive=$archive"; echo "sha256=$sha256"; } >> "$GITHUB_OUTPUT"
