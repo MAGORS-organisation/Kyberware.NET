@@ -1,4 +1,5 @@
 using System.Net.Http.Headers;
+using System.Net.Sockets;
 using System.Text;
 using System.Text.RegularExpressions;
 
@@ -80,6 +81,44 @@ public sealed partial class ConsentFormBodyTests : IDisposable
 
         // None of them used the token up.
         Assert.Equal(HttpStatusCode.OK, (await SendAsync(FormType, Form(token))).Status);
+    }
+
+    /// <summary>A client can send one byte now and then, so that the connection never looks idle.</summary>
+    [Fact]
+    public async Task AFormThatArrivesTooSlowly_GetsTheAnswerOfAnUnusableForm()
+    {
+        string token = await StartAsync();
+
+        // Somebody who hangs up in the middle of a form takes nothing from the others.
+        (await OpenAsync()).Dispose();
+
+        using TcpClient slow = await OpenAsync();
+        NetworkStream connection = slow.GetStream();
+        byte[] answer = new byte[64];
+        Task<int> read = connection.ReadAtLeastAsync(answer, 12, throwOnEndOfStream: false, Ct).AsTask();
+
+        for (int i = 0; i < 60 && !read.IsCompleted; i++)
+        {
+            await connection.WriteAsync("1\r\nv\r\n"u8.ToArray(), Ct);
+            _ = await Task.WhenAny(read, Task.Delay(TimeSpan.FromMilliseconds(500), Ct));
+        }
+
+        Assert.True(read.IsCompleted, "The edge node still waits for the form.");
+        Assert.StartsWith("HTTP/1.1 404", Encoding.ASCII.GetString(answer, 0, await read), StringComparison.Ordinal);
+        Assert.Equal(HttpStatusCode.OK, (await SendAsync(FormType, Form(token))).Status);
+
+        async Task<TcpClient> OpenAsync()
+        {
+            TcpClient client = new();
+            await client.ConnectAsync(IPAddress.Loopback, _factory.ClientOptions.BaseAddress.Port, Ct);
+            await client.GetStream().WriteAsync(
+                Encoding.ASCII.GetBytes(
+                    $"POST /_dl/consent HTTP/1.1\r\nHost: {FakeDomainConfigStore.KnownHost}\r\nContent-Type: {FormType}\r\n" +
+                    $"{EdgeApiFactory.ClientAddressHeader}: 198.51.100.24\r\nTransfer-Encoding: chunked\r\n\r\n6\r\ntoken=\r\n"),
+                Ct);
+
+            return client;
+        }
     }
 
     [Fact]

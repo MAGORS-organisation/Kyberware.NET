@@ -81,7 +81,7 @@ public static partial class EdgeLog
     /// <param name="host">Normalized host that the ban is for.</param>
     /// <param name="minutes">Ban duration in minutes.</param>
     [LoggerMessage(
-        EventId = 1005,
+        EventId = 1018,
         Level = LogLevel.Warning,
         Message = "The addresses in {NetworkPrefix} together exhausted the 404 budget of their network on {Host}, and the whole network is shadow banned there for {Minutes} minutes.")]
     public static partial void NetworkShadowBanned(ILogger logger, string networkPrefix, string host, int minutes);
