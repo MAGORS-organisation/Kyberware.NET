@@ -625,6 +625,24 @@ A line with `WARNING: The role` names a right that a service does not need. The 
    - If the service is a member of a different role, end this membership, for example with `REVOKE pg_read_all_data FROM kyberware_edge;`.
 3. **Verification:** Start the migration again with `docker compose run --rm migrate` or `helm upgrade`. Its output must not have `WARNING: The role`.
 
+#### Objects of a Service
+
+The migration ends with `because this belongs to the role` when a service owns a part of the database. A person who took control of the service can have made some of its objects. If you gave such an object to the role `kyberware`, its code could run with all rights. Therefore look at each object first. Do these steps in the database of Kyberware, as a superuser of the PostgreSQL server:
+
+1. List everything that the role in the message owns. Do not omit the first statement. Without it, PostgreSQL can run code of the service with your rights.
+   ```sql
+   SET search_path = pg_catalog, pg_temp;
+   SELECT object.type, object.identity
+   FROM pg_shdepend, pg_identify_object(classid, objid, objsubid) AS object
+   WHERE deptype = 'o' AND refobjid = 'kyberware_control'::regrole
+     AND dbid IN (0, (SELECT oid FROM pg_database WHERE datname = current_database()));
+   SELECT tablename, rulename FROM pg_rules WHERE schemaname = 'public';
+   ```
+2. If the message has the words `also owns other objects`, look at each object that it names. Also look at each rule in the second list: Kyberware has no rules. If Kyberware did not make an object, drop it, or give it to a role that no service uses. If Kyberware made it, change its owner, for example with `ALTER FUNCTION public.kyberware_uuidv7() OWNER TO kyberware;`.
+3. Start the migration again with `docker compose run --rm migrate` or `helm upgrade`.
+4. If the message now has a statement with `REASSIGN OWNED BY`, run this statement. The role then owns only objects of Kyberware. If your managed service has no superuser, first run `GRANT kyberware_control, kyberware TO CURRENT_USER;`.
+5. **Verification:** Start the migration again. Its output must have the line `The control plane uses the role kyberware_control.` For the edge nodes, the line names `kyberware_edge`.
+
 #### PgBouncer
 
 - **Edge nodes:** PgBouncer can use `pool_mode = transaction`.
@@ -1076,7 +1094,7 @@ First find the service that does not work, and read its log ([Check the State](#
 | `migrate` | `password authentication failed for user "kyberware"` | `POSTGRES_PASSWORD` is not the password in PostgreSQL ([Change a Password](#change-a-password)). |
 | `migrate` | `WARNING: The role` | [Warnings of the Migration](#warnings-of-the-migration) |
 | Control plane | `could not check a key in time` | Too many different keys needed a check at the same time ([Rate Limits](#rate-limits)). If this occurs without an attack, give the control plane more processors or more replicas. |
-| `migrate` | `because this belongs to the role` | A service owns an object in the database. Do what the message says. A function or a table that Kyberware did not make can be from an attacker, so look at it before you run a statement. |
+| `migrate` | `because this belongs to the role` | [Objects of a Service](#objects-of-a-service) |
 | Control plane | `Kyberware:Workers:GeoIpUpdate` | A setting of the GeoIP refresh is absent or not valid. The text after it names the setting: `DatabasePath` is `KYBERWARE_GEOIP_PATH`. Correct it, and then run `docker compose up -d` or `helm upgrade`. |
 | Control plane | `answered 401` | The account ID or the license key of the GeoIP source is wrong. |
 | Control plane | `cannot write to` | The path of the GeoIP database is not in the volume `geoip_data`. |

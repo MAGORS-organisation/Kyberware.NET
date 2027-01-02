@@ -59,7 +59,9 @@ internal static class KyberwareRoleScripts
     /// script runs after each run of the migration bundle.
     /// </para>
     /// </remarks>
-    internal const string SetRights = """
+    internal const string SetRights = RightsUpToTheList + Rights + RightsAfterTheList;
+
+    private const string RightsUpToTheList = $"""
         DO $kyberware_rights$
         DECLARE
             edge_role     text := nullif(current_setting('kyberware.edge_role', true), '');
@@ -70,6 +72,7 @@ internal static class KyberwareRoleScripts
                                   'public.kyberware_event_partitions_create(), public.kyberware_event_partition_drop(text, text)';
             role_name     text;
             entry         record;
+            others        record;
         BEGIN
             -- A dump without privileges loses this, and everybody can call a function without it.
             IF has_functions THEN
@@ -80,42 +83,93 @@ internal static class KyberwareRoleScripts
             FOREACH role_name IN ARRAY array_remove(ARRAY[edge_role, control_role], NULL)
             LOOP
                 -- An owner can do everything, whatever this script takes away. Before 1.0.0-b1, a control plane with a role
-                -- of its own made the analytics tables itself, so they belong to this role. The functions come first, because
-                -- REASSIGN OWNED would also give the functions to the owner.
-                SELECT part.kind, part.name, quote_ident(pg_get_userbyid(part.owner)) AS owner
+                -- of its own made the analytics tables itself, so they belong to this role.
+                SELECT part.name, part.owner AS owner_id, quote_ident(pg_get_userbyid(part.owner)) AS owner
                   INTO entry
-                  FROM (SELECT 2, 'database', quote_ident(datname), datdba FROM pg_database WHERE datname = current_database()
+                  FROM (SELECT format('database %I', datname), datdba FROM pg_database WHERE datname = current_database()
                         UNION ALL
-                        SELECT 3, 'schema', 'public', nspowner FROM pg_namespace WHERE nspname = 'public'
+                        SELECT 'schema public', nspowner FROM pg_namespace WHERE nspname = 'public'
                         UNION ALL
-                        SELECT 4, 'table', quote_ident(relname), relowner
+                        SELECT format('table %I', relname), relowner
                           FROM pg_class
                          WHERE relnamespace = 'public'::regnamespace AND relkind IN ('r', 'p')
                         UNION ALL
-                        SELECT 1, 'function', oid::regprocedure::text, proowner
+                        SELECT format('function %I', proname), proowner
                           FROM pg_proc
-                         WHERE pronamespace = 'public'::regnamespace) AS part (position, kind, name, owner)
+                         WHERE pronamespace = 'public'::regnamespace) AS part (name, owner)
                  WHERE pg_has_role(role_name, part.owner, 'MEMBER')
-                 ORDER BY part.position, part.name
+                 ORDER BY part.name
                  LIMIT 1;
 
-                IF FOUND AND entry.kind = 'function' THEN
+                IF FOUND THEN
+                    -- REASSIGN OWNED gives each object of the role to the owner of the tables, also one in a different schema. Its code
+                    -- could then run with the rights of the owner. Thus the message has this statement only when the role owns nothing
+                    -- else than what Kyberware makes.
+                    SELECT count(*) AS number,
+                           string_agg(other.name, ', ' ORDER BY other.place) FILTER (WHERE other.place <= 10) AS names
+                      INTO others
+                      FROM (SELECT object.type || ' ' || object.identity AS name,
+                                   row_number() OVER (ORDER BY object.type, object.identity) AS place
+                              FROM (SELECT classid, objid, objsubid
+                                      FROM pg_shdepend
+                                     WHERE refclassid = 'pg_authid'::regclass AND refobjid = entry.owner_id AND deptype = 'o'
+                                       AND dbid IN (0, (SELECT oid FROM pg_database WHERE datname = current_database()))
+                                       -- REASSIGN OWNED does not change these two.
+                                       AND classid NOT IN ('pg_default_acl'::regclass, 'pg_user_mapping'::regclass)
+                                    UNION ALL
+                                    -- A rule runs with the rights of the owner of its table. Kyberware has none.
+                                    SELECT 'pg_rewrite'::regclass, r.oid, 0
+                                      FROM pg_rewrite r
+                                      JOIN pg_class c ON c.oid = r.ev_class
+                                     WHERE c.relowner = entry.owner_id AND c.relkind IN ('r', 'p')) AS held
+                             CROSS JOIN pg_identify_object(held.classid, held.objid, held.objsubid) AS object
+                             WHERE object.identity IS NOT NULL
+                               AND NOT CASE held.classid
+                                   WHEN 'pg_database'::regclass THEN
+                                       held.objid = (SELECT oid FROM pg_database WHERE datname = current_database())
+                                   WHEN 'pg_namespace'::regclass THEN held.objid = 'public'::regnamespace
+                                   -- No other statement than REASSIGN OWNED can change the owner of an extension. The list has each of its
+                                   -- functions too, if the role owns it.
+                                   WHEN 'pg_extension'::regclass THEN EXISTS (
+                                       SELECT FROM pg_extension e WHERE e.oid = held.objid AND e.extname = 'citext')
+                                   -- The control plane of an earlier release made it too, and the role can have changed its code.
+                                   WHEN 'pg_proc'::regclass THEN EXISTS (
+                                       SELECT FROM pg_proc p
+                                         JOIN pg_language l ON l.oid = p.prolang
+                                        WHERE p.oid = held.objid
+                                          AND p.oid = to_regprocedure('public.kyberware_platform_of(text, text)')
+                                          AND l.lanname = 'sql' AND NOT p.prosecdef AND p.proconfig IS NULL
+                                          AND replace(p.prosrc, E'\r', '') = replace(current_setting('kyberware.platform_of'), E'\r', ''))
+                                   -- A table of Kyberware, a partition of it, or the sequence of one of its columns.
+                                   WHEN 'pg_class'::regclass THEN EXISTS (
+                                       SELECT FROM pg_class c
+                                         LEFT JOIN pg_depend d ON c.relkind = 'S' AND d.classid = 'pg_class'::regclass AND d.objid = c.oid
+                                                              AND d.refclassid = 'pg_class'::regclass AND d.deptype IN ('a', 'i')
+                                         JOIN pg_class t ON t.oid = coalesce(pg_partition_root(coalesce(d.refobjid, c.oid)), d.refobjid, c.oid)
+                                        WHERE c.oid = held.objid AND c.relkind IN ('r', 'p', 'S')
+                                          AND t.relnamespace = 'public'::regnamespace AND t.relkind IN ('r', 'p')
+                                          AND t.relname IN (SELECT '{KyberwarePersistenceOptions.MigrationsHistoryTable}'
+                                                            UNION ALL
+                                                            SELECT list.table_name
+                                                              FROM (VALUES {Rights}) AS list (service, table_name, rights)))
+                                   ELSE false
+                               END) AS other;
+
+                    IF others.number > 0 THEN
+                        RAISE EXCEPTION
+                            'The role % can change the %, because this belongs to the role %. This role also owns other objects (%): %. A '
+                            'person who took control of the service can have made them. Ask an administrator of the PostgreSQL server to look '
+                            'at each one in the database %. If Kyberware did not make it, drop it, or give it to a role that no service uses. '
+                            'If Kyberware made it, change its owner to %.',
+                            role_name, entry.name, entry.owner, others.number,
+                            others.names || CASE WHEN others.number > 10 THEN ', and more' ELSE '' END,
+                            current_database(), quote_ident(current_user);
+                    END IF;
+
                     RAISE EXCEPTION
-                        'The role % can change the function %, because this belongs to the role %. The code of a function can run with the '
-                        'rights of another role. Ask an administrator of the PostgreSQL server to look at this function in the database %. '
-                        'If Kyberware did not make it, run: DROP ROUTINE % CASCADE; If Kyberware made it, run: ALTER ROUTINE % OWNER TO %;',
-                        role_name, entry.name, entry.owner, current_database(), entry.name, entry.name, quote_ident(current_user);
-                ELSIF FOUND AND entry.kind = 'table' THEN
-                    RAISE EXCEPTION
-                        'The role % can change the table %, because this belongs to the role %. Ask an administrator of the PostgreSQL '
-                        'server to look at the tables of this role, and to drop each one that Kyberware did not make. For the others, run '
-                        'in the database %: REASSIGN OWNED BY % TO %;',
-                        role_name, entry.name, entry.owner, current_database(), entry.owner, quote_ident(current_user);
-                ELSIF FOUND THEN
-                    RAISE EXCEPTION
-                        'The role % can change the % %, because this belongs to the role %. Ask an administrator of the PostgreSQL '
+                        'The role % can change the %, because this belongs to the role %. Ask an administrator of the PostgreSQL '
                         'server to run in the database %: REASSIGN OWNED BY % TO %;',
-                        role_name, entry.kind, entry.name, entry.owner, current_database(), entry.owner, quote_ident(current_user);
+                        role_name, entry.name, entry.owner, current_database(), entry.owner, quote_ident(current_user);
                 END IF;
 
                 IF NOT has_database_privilege(role_name, current_database(), 'CONNECT') THEN
@@ -198,6 +252,11 @@ internal static class KyberwareRoleScripts
             FOR entry IN
                 SELECT list.*, c.relowner
                   FROM (VALUES
+
+        """;
+
+    /// <summary>Each table, with the rights of the service on it. The names are also the ones that the script knows as tables of Kyberware.</summary>
+    private const string Rights = """
                     -- On a cache miss, the edge node reads five tables. It writes click events and claim codes.
                     ('edge', 'links',                        'SELECT'),
                     ('edge', 'domains',                      'SELECT'),
@@ -242,6 +301,10 @@ internal static class KyberwareRoleScripts
                     ('control', 'attribution_quality_daily', 'SELECT, INSERT, UPDATE, DELETE'),
                     ('control', 'analytics_rollup_state',    'SELECT, INSERT, UPDATE'),
                     ('control', 'analytics_retention_runs',  'INSERT')
+        """;
+
+    private const string RightsAfterTheList = """
+
                   ) AS list (service, table_name, rights)
                   JOIN pg_class c ON c.oid = to_regclass('public.' || quote_ident(list.table_name))
             LOOP
