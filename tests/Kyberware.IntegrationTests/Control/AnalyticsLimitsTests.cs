@@ -526,6 +526,28 @@ public sealed class AnalyticsLimitsTests(KyberwareInfrastructureFixture infrastr
         await AssertThePlaceIsFreeAsync(host, client, key.TenantId, Csv);
     }
 
+    /// <summary>In HTTP/1.0, which some proxies speak, the end of the connection is the end of a file. Only a broken one says more.</summary>
+    [RequiresDockerFact]
+    public async Task AnArchiveWhoseQueryFails_IsNotACompleteFile_AlsoInHttp10()
+    {
+        KyberwareTestHost<KyberwareControlOptions> host = StartOnKestrel(TimeProvider.System, new SlowStore());
+        using HttpClient client = new(new OldClient()) { BaseAddress = host.ClientOptions.BaseAddress };
+        ControlCredentials key = await KeyOfNewTenantAsync(host, "limits-failed");
+        await SeedInstallationsAsync(key.TenantId, 40_000);
+        using HttpResponseMessage response = await key.OpenAsync(client, Archive, Ct);
+        Assert.Equal(HttpStatusCode.OK, response.StatusCode);
+        Assert.Null(response.Headers.TransferEncodingChunked);
+        await Eventually.TrueAsync(async () => await QueriesThatWaitForAReaderAsync() == 1, "the table of the installations", Ct, Patience);
+
+        Assert.True(await Sql.ScalarAsync<bool>(
+            Database.DataSource,
+            "SELECT bool_and(pg_terminate_backend(pid)) FROM pg_stat_activity WHERE datname = current_database() AND wait_event = 'ClientWrite'",
+            cancellationToken: Ct));
+
+        _ = await Assert.ThrowsAnyAsync<HttpRequestException>(() => response.Content.ReadAsByteArrayAsync(Ct).WaitAsync(Patience, Ct));
+        await Eventually.TrueAsync(async () => await StatusAsync(client, key, Archive) == HttpStatusCode.OK, "a free place", Ct, Patience);
+    }
+
     /// <summary>The real server, because only its connection shows how fast a client reads.</summary>
     private KyberwareTestHost<KyberwareControlOptions> StartOnKestrel(TimeProvider clock, IClickAnalyticsStore store)
     {
@@ -670,6 +692,17 @@ public sealed class AnalyticsLimitsTests(KyberwareInfrastructureFixture infrastr
             public void Dispose() => timer.Dispose();
 
             public ValueTask DisposeAsync() => timer.DisposeAsync();
+        }
+    }
+
+    /// <summary>Sends each request in HTTP/1.0.</summary>
+    private sealed class OldClient() : DelegatingHandler(new SocketsHttpHandler())
+    {
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            request.Version = HttpVersion.Version10;
+
+            return base.SendAsync(request, cancellationToken);
         }
     }
 

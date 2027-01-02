@@ -808,6 +808,7 @@ A client that exceeds a limit gets HTTP `429`. A **network** is a `/24` range of
   - The client is too slow. After the first 30 seconds, it must take at least 64 KiB per second on average. The time of the database queries does not count.
   - A statistics export takes longer than 15 minutes, or an export of a tenant takes longer than 30 minutes.
   - The key is revoked or expired, the token of a person is expired, or the tenant is not active. The control plane checks this at least every 30 seconds.
+  - An error occurs, for example when the connection to the database breaks.
 - **Slugs that do not exist, on the SDK routes:** A network can name 20 different ones in one minute, in calls of `/v1/resolve-link` and in `link_open` events together. This is one slug for each 30 calls that the limit of `/v1/resolve-link` permits. After that, and until the minute is over:
   - Each call of `/v1/resolve-link` gets HTTP `429`.
   - `/v1/events` stores each `link_open` as usual, but makes no `direct_open` attribution from it. The statistics count a direct open only by its attribution, so they do not have these opens.

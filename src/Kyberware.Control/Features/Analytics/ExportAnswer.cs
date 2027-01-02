@@ -17,8 +17,8 @@ internal delegate Task ExportWriter(Stream body, Func<CancellationToken, Task> c
 /// <remarks>
 /// An export keeps a place that other tenants need too, and the archive also a database connection. The client decides how fast
 /// it reads. So the control plane ends an export that takes too long, one whose client is too slow (<see cref="PacedBody"/>),
-/// and one whose credential is not valid anymore. The connection to the client then breaks, so that the client does not take a
-/// part of the file for the complete one.
+/// and one whose credential is not valid anymore. The connection to the client then breaks, also after an error, so that the
+/// client does not take a part of the file for the complete one.
 /// </remarks>
 internal static partial class ExportAnswer
 {
@@ -87,6 +87,11 @@ internal static partial class ExportAnswer
             try
             {
                 await write(paced, CheckAsync, _end.Token);
+            }
+            catch (Exception exception) when (context.Response.HasStarted && !_end.IsCancellationRequested)
+            {
+                End("an error occurred", exception);
+                throw;
             }
             finally
             {
