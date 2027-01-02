@@ -16,8 +16,8 @@ namespace Kyberware.SecurityTests.Enumeration;
 /// <para>
 /// This class builds its own host rather than sharing the suite's, because a rate limiter is process
 /// state: a budget drained here would silently change what every other test in the assembly is
-/// looking at. Each test also uses its own network prefix, because the budget is keyed by prefix and
-/// the shadow ban outlives the request that armed it.
+/// looking at. Each test also uses its own network prefix, because the shadow ban outlives the request
+/// that armed it, and it can grow to the whole prefix.
 /// </para>
 /// </remarks>
 public sealed class NotFoundBudgetTests : IAsyncLifetime
@@ -41,10 +41,9 @@ public sealed class NotFoundBudgetTests : IAsyncLifetime
         // 404 budget keeps its default burst and rate per period, which is the whole subject here.
         _edge.Overrides["Kyberware:RateLimits:Edge:Resolve:PermitsPerWindow"] = "100000";
 
-        // The partitioned token bucket refills continuously, one token every three seconds at the
-        // default period. A run slower than that (CI under coverage instrumentation) got a token back
-        // mid-test, so the "drain exactly the burst" steps below missed the ban. Stretching the period
-        // to an hour leaves the burst intact and refills one token every three minutes.
+        // The bucket gets new tokens after each period. A run slower than the default of one minute (CI under
+        // coverage instrumentation) would get them mid-test, so the "drain exactly the burst" steps below
+        // would miss the ban. A period of an hour leaves the burst intact.
         _edge.Overrides["Kyberware:RateLimits:Edge:NotFound:ReplenishmentPeriodSeconds"] = "3600";
 
         _edge.Links.Add(FakeDomainConfigStore.KnownHost, FakeLinkStore.WebLink(Slug, TargetUrl));
@@ -61,7 +60,7 @@ public sealed class NotFoundBudgetTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task Resolve_ManyDistinctMissingSlugsFromOnePrefix_ExhaustsThe404BudgetAndShadowBansThePrefix()
+    public async Task Resolve_ManyDistinctMissingSlugsFromOneAddress_ExhaustsThe404BudgetAndShadowBansTheAddress()
     {
         using HttpClient scanner = _edge.CreateClientFrom("203.0.113.7");
 
@@ -73,7 +72,7 @@ public sealed class NotFoundBudgetTests : IAsyncLifetime
         }
 
         // The bucket holds `Burst` tokens, so the first `Burst` misses are ordinary 404s and the one
-        // that drains it is answered 429 — once. After that the prefix is shadow banned and every
+        // that drains it is answered 429 — once. After that the address is shadow banned and every
         // request looks exactly like an ordinary miss again, which is the point: the scanner
         // must not be handed a reliable "you have been detected" oracle.
         Assert.All(answers.Take(Burst), status => Assert.Equal(HttpStatusCode.NotFound, status));
@@ -85,7 +84,7 @@ public sealed class NotFoundBudgetTests : IAsyncLifetime
     }
 
     [Fact]
-    public async Task Resolve_AShadowBannedPrefix_IsAnsweredWithoutTouchingTheStore()
+    public async Task Resolve_AShadowBannedClient_IsAnsweredWithoutTouchingTheStore()
     {
         using HttpClient scanner = _edge.CreateClientFrom("192.0.2.7");
 
@@ -123,6 +122,80 @@ public sealed class NotFoundBudgetTests : IAsyncLifetime
         {
             Assert.Equal(HttpStatusCode.Found, await StatusOfAsync(ordinary, "/" + Slug));
         }
+    }
+
+    [Fact]
+    public async Task Resolve_AScanFromOneAddress_DoesNotTakeTheLinksFromItsNeighbours()
+    {
+        await ScanAsync("203.0.114.7");
+
+        Assert.Equal(HttpStatusCode.NotFound, await VisitAsync("203.0.114.7"));
+        Assert.Equal(HttpStatusCode.Found, await VisitAsync("203.0.114.8"));
+    }
+
+    [Fact]
+    public async Task Resolve_AScanOfOneHost_DoesNotTakeTheLinksOfAnotherHost()
+    {
+        const string otherHost = "links.other-tenant.example";
+        _edge.Links.Add(otherHost, FakeLinkStore.WebLink(Slug, TargetUrl));
+
+        await ScanAsync("203.0.115.7");
+
+        Assert.Equal(HttpStatusCode.NotFound, await VisitAsync("203.0.115.7"));
+        Assert.Equal(HttpStatusCode.Found, await VisitAsync("203.0.115.7", host: otherHost));
+    }
+
+    /// <summary>
+    /// A page can make a browser load any number of images from here, and also any number of links before somebody opens one
+    /// of them. The person in front of it must still reach the links.
+    /// </summary>
+    [Theory]
+    [InlineData("203.0.116.7", "image", null)]
+    [InlineData("203.0.117.7", "iframe", null)]
+    [InlineData("203.0.118.7", "empty", null)]
+    [InlineData("203.0.121.7", "document", "prefetch")]
+    [InlineData("203.0.122.7", "document", "prefetch;prerender")]
+    public async Task Resolve_RequestsOfAForeignPage_DoNotTakeTheLinksFromTheVisitor(string address, string destination, string? purpose)
+    {
+        await ScanAsync(address, destination, purpose);
+
+        // They have a budget and a ban of their own, so the headers give a scanner nothing.
+        Assert.Equal(HttpStatusCode.NotFound, await VisitAsync(address, destination, purpose));
+        Assert.Equal(HttpStatusCode.Found, await VisitAsync(address, "document"));
+        Assert.Equal(HttpStatusCode.Found, await VisitAsync(address));
+    }
+
+    /// <summary>The network has five times the budget of an address, so many addresses give a scanner no more than five of them.</summary>
+    [Theory]
+    [InlineData("203.0.119.{0}", "203.0.119.200")]
+    [InlineData("2001:db8:77:{0}::1", "2001:db8:77:beef::1")]
+    public async Task Resolve_AScanThatSpreadsOverManyAddresses_IsStoppedForTheWholeNetwork(string addresses, string neighbour)
+    {
+        const int guesses = 10;
+
+        for (int i = 1; i <= 5 * Burst / guesses; i++)
+        {
+            await ScanAsync(string.Format(CultureInfo.InvariantCulture, addresses, i), guesses: guesses);
+        }
+
+        Assert.Equal(HttpStatusCode.Found, await VisitAsync(neighbour));
+
+        using HttpClient next = _edge.CreateClientFrom(string.Format(CultureInfo.InvariantCulture, addresses, 99));
+        Assert.Equal(HttpStatusCode.TooManyRequests, await StatusOfAsync(next, "/one-more"));
+        long before = _edge.Links.Lookups;
+
+        Assert.Equal(HttpStatusCode.NotFound, await VisitAsync(neighbour));
+        Assert.Equal(before, _edge.Links.Lookups);
+    }
+
+    [Fact]
+    public async Task Resolve_ManyRequestsOfOneAddressAtTheSameTime_DoNotTakeTheLinksFromItsNeighbours()
+    {
+        using HttpClient scanner = _edge.CreateClientFrom("203.0.123.7");
+        _ = await Task.WhenAll(Enumerable.Range(0, 10 * Burst).Select(i => StatusOfAsync(scanner, $"/together{i}")));
+
+        Assert.Equal(HttpStatusCode.NotFound, await VisitAsync("203.0.123.7"));
+        Assert.Equal(HttpStatusCode.Found, await VisitAsync("203.0.123.8"));
     }
 
     [Fact]
@@ -173,11 +246,11 @@ public sealed class NotFoundBudgetTests : IAsyncLifetime
     }
 
     /// <summary>
-    /// The ban must stay invisible in every language: a banned prefix gets the page of an ordinary miss,
+    /// The ban must stay invisible in every language: a banned client gets the page of an ordinary miss,
     /// in the language of its own request.
     /// </summary>
     [Fact]
-    public async Task Resolve_AShadowBannedPrefix_GetsThePageOfAnOrdinaryMissInItsOwnLanguage()
+    public async Task Resolve_AShadowBannedClient_GetsThePageOfAnOrdinaryMissInItsOwnLanguage()
     {
         using HttpClient scanner = _edge.CreateClientFrom("203.0.113.77");
         scanner.DefaultRequestHeaders.AcceptLanguage.ParseAdd("sk-SK,sk;q=0.9");
@@ -286,6 +359,45 @@ public sealed class NotFoundBudgetTests : IAsyncLifetime
         }
 
         Assert.Equal(codes, answers.Count(static answer => answer == HttpStatusCode.OK));
+    }
+
+    /// <summary>Asks for unknown slugs until the budget is empty.</summary>
+    /// <summary>Uses up the budget of an address, or only a part of it.</summary>
+    private async Task ScanAsync(string address, string? destination = null, string? purpose = null, int guesses = Burst)
+    {
+        for (int i = 0; i < guesses; i++)
+        {
+            Assert.Equal(
+                HttpStatusCode.NotFound,
+                await VisitAsync(address, destination, purpose, slug: "scan" + i.ToString(CultureInfo.InvariantCulture)));
+        }
+
+        if (guesses == Burst)
+        {
+            Assert.Equal(HttpStatusCode.TooManyRequests, await VisitAsync(address, destination, purpose, slug: "scan-last"));
+        }
+    }
+
+    private async Task<HttpStatusCode> VisitAsync(
+        string address,
+        string? destination = null,
+        string? purpose = null,
+        string host = FakeDomainConfigStore.KnownHost,
+        string slug = Slug)
+    {
+        using HttpClient client = _edge.CreateClientFrom(address, host);
+
+        if (destination is not null)
+        {
+            client.DefaultRequestHeaders.Add("Sec-Fetch-Dest", destination);
+        }
+
+        if (purpose is not null)
+        {
+            client.DefaultRequestHeaders.Add("Sec-Purpose", purpose);
+        }
+
+        return await StatusOfAsync(client, "/" + slug);
     }
 
     private static async Task<(string Page, string Language)> PageOfAsync(HttpClient client, string path)

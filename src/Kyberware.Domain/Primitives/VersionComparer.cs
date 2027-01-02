@@ -17,7 +17,7 @@ namespace Kyberware.Domain.Primitives;
 public static class VersionComparer
 {
     /// <summary>Longest input accepted by <see cref="TryNormalize"/>; anything longer is not a version.</summary>
-    private const int MaxInputLength = 128;
+    public const int MaxInputLength = 128;
 
     /// <summary>Characters that start a pre-release or build suffix.</summary>
     private static readonly char[] SuffixMarkers = ['-', '+'];

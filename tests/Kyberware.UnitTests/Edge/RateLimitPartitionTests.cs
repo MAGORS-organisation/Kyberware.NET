@@ -14,9 +14,10 @@ using Xunit;
 namespace Kyberware.UnitTests.Edge;
 
 /// <summary>
-/// The limiter keys are fixed: a /24 for IPv4 and a /48 for IPv6, so that one household or one
+/// The keys of the request limit are fixed: a /24 for IPv4 and a /48 for IPv6, so that one household or one
 /// mobile carrier NAT is one bucket rather than one bucket per address. The budget for 404 answers
-/// is a separate partition from the budget for successful resolves — and it has to be, because a
+/// belongs to one address on one host, and the network has one that is five times as large. Both are separate partitions from the
+/// budget for successful resolves — and they have to be, because a
 /// legitimate campaign spike would otherwise drain the anti-enumeration defence exactly when the
 /// service is most worth scanning.
 /// </summary>
@@ -130,33 +131,14 @@ public sealed class RateLimitPartitionTests : IDisposable
         Assert.Equal(expected, EdgeRateLimitPartitions.Classify(method, new PathString(path)));
 
     /// <summary>
-    /// The 404 budget is a token bucket over the network prefix; draining it puts the
-    /// prefix into a shadow ban, and the ban is scoped to that prefix alone.
+    /// The 404 budget is a token bucket of one address on one host. Draining it puts this address into a shadow ban
+    /// there, and nobody else: not its neighbour, not another host, and not the other kind of request.
     /// </summary>
     [Fact]
-    public void NotFoundBudget_WhenDrained_ShadowBansOnlyTheOffendingNetwork()
+    public void NotFoundBudget_WhenDrained_ShadowBansOnlyTheAddressOnTheHost()
     {
-        var options = new EdgeRateLimitOptions
-        {
-            NotFound = new NotFoundRateLimitOptions
-            {
-                TokensPerPeriod = 5,
-                Burst = 5,
-                ReplenishmentPeriodSeconds = 60,
-                ShadowBanMinutes = 15,
-            },
-        };
-
-        var clock = new EdgeTestClock(Now);
-
-        using var guard = new NotFoundEnumerationGuard(
-            Options.Create(options),
-            clock,
-            _metrics,
-            NullLogger<NotFoundEnumerationGuard>.Instance);
-
-        const string scanner = "203.0.113.0/24";
-        const string bystander = "198.51.100.0/24";
+        NotFoundEnumerationGuard guard = GuardOf(new EdgeTestClock(Now), burst: 5);
+        NotFoundSource scanner = Source("203.0.113.7");
 
         for (int i = 0; i < 5; i++)
         {
@@ -166,9 +148,163 @@ public sealed class RateLimitPartitionTests : IDisposable
         Assert.Equal(NotFoundVerdict.Exhausted, guard.Register(scanner));
         Assert.True(guard.IsShadowBanned(scanner));
 
-        // A legitimate visitor on another network is untouched, which is the second half of the property.
-        Assert.False(guard.IsShadowBanned(bystander));
-        Assert.Equal(NotFoundVerdict.WithinBudget, guard.Register(bystander));
+        foreach (NotFoundSource other in (NotFoundSource[])
+        [
+            Source("203.0.113.8"),
+            scanner with { Host = "other.example.com" },
+            scanner with { IsNavigation = false },
+        ])
+        {
+            Assert.False(guard.IsShadowBanned(other));
+            Assert.Equal(NotFoundVerdict.WithinBudget, guard.Register(other));
+        }
+    }
+
+    /// <summary>A scanner that changes its address before it empties a budget gets what five addresses get.</summary>
+    [Fact]
+    public void ANetwork_HasFiveTimesTheBudgetOfAnAddress_AndABanWhenItIsEmpty()
+    {
+        var clock = new EdgeTestClock(Now);
+        NotFoundEnumerationGuard guard = GuardOf(clock, burst: 4, tokensPerPeriod: 2);
+        NotFoundSource neighbour = Source("203.0.113.200");
+        int address = 0;
+
+        TakeFromNewAddresses(20);
+        Assert.False(guard.IsShadowBanned(neighbour));
+
+        clock.Now = Now.AddSeconds(60);
+        TakeFromNewAddresses(10);
+        Assert.False(guard.IsShadowBanned(neighbour));
+
+        Assert.Equal(NotFoundVerdict.Exhausted, guard.Register(Source("203.0.113.100")));
+        Assert.True(guard.IsShadowBanned(neighbour));
+        Assert.False(guard.IsShadowBanned(neighbour with { Host = "other.example.com" }));
+        Assert.False(guard.IsShadowBanned(neighbour with { IsNavigation = false }));
+        Assert.False(guard.IsShadowBanned(Source("198.51.100.1")));
+
+        clock.Now = Now.AddMinutes(16);
+        Assert.False(guard.IsShadowBanned(neighbour));
+        Assert.Equal(NotFoundVerdict.WithinBudget, guard.Register(neighbour));
+
+        void TakeFromNewAddresses(int tokens)
+        {
+            for (int i = 0; i < tokens; i++)
+            {
+                Assert.Equal(NotFoundVerdict.WithinBudget, guard.Register(Source($"203.0.113.{++address}")));
+            }
+        }
+    }
+
+    /// <summary>Requests that arrive together all pass the question about the ban, so the budget sees each of them.</summary>
+    [Fact]
+    public void OneAddress_NeverEmptiesTheBudgetOfItsNetwork()
+    {
+        NotFoundEnumerationGuard guard = GuardOf(new EdgeTestClock(Now), burst: 4);
+
+        for (int i = 0; i < 1_000; i++)
+        {
+            _ = guard.Register(Source("203.0.113.7"));
+        }
+
+        Assert.True(guard.IsShadowBanned(Source("203.0.113.7")));
+        Assert.False(guard.IsShadowBanned(Source("203.0.113.8")));
+        Assert.Equal(NotFoundVerdict.WithinBudget, guard.Register(Source("203.0.113.8")));
+    }
+
+    [Fact]
+    public void NotFoundBudget_GetsNewTokensAfterEachPeriod()
+    {
+        var clock = new EdgeTestClock(Now);
+        NotFoundEnumerationGuard guard = GuardOf(clock, burst: 4, tokensPerPeriod: 2);
+        NotFoundSource source = Source("203.0.113.7");
+
+        Take(4);
+        clock.Now = Now.AddSeconds(59);
+        Assert.Equal(NotFoundVerdict.Exhausted, guard.Register(source));
+
+        clock.Now = Now.AddSeconds(60);
+        Take(2);
+        Assert.Equal(NotFoundVerdict.Exhausted, guard.Register(source));
+
+        clock.Now = Now.AddHours(1);
+        Take(4);
+        Assert.Equal(NotFoundVerdict.Exhausted, guard.Register(source));
+
+        void Take(int tokens)
+        {
+            for (int i = 0; i < tokens; i++)
+            {
+                Assert.Equal(NotFoundVerdict.WithinBudget, guard.Register(source));
+            }
+        }
+    }
+
+    /// <summary>
+    /// README.md says that the rate limits keep an address for one hour at most. So a node forgets it, also when nobody comes
+    /// from this address again.
+    /// </summary>
+    [Fact]
+    public void AnAddress_IsForgotten_SomeTimeAfterItsBan()
+    {
+        var clock = new EdgeTestClock(Now);
+        NotFoundEnumerationGuard guard = GuardOf(clock, burst: 1);
+        NotFoundSource visitor = Source("198.51.100.7");
+        Assert.False(guard.IsShadowBanned(visitor));
+
+        clock.Now = Now.AddMinutes(1);
+        Drain(guard, Source("203.0.113.7"));
+        clock.Now = Now.AddMinutes(15);
+        Assert.False(guard.IsShadowBanned(visitor));
+        Assert.True(guard.IsShadowBanned(Source("203.0.113.7")));
+
+        clock.Now = Now.AddMinutes(30);
+        Assert.False(guard.IsShadowBanned(visitor));
+        Assert.Equal(0, guard.Tracked);
+    }
+
+    [Theory]
+    [InlineData(null, null, true)]
+    [InlineData("document", null, true)]
+    [InlineData("image", null, false)]
+    [InlineData("iframe", null, false)]
+    [InlineData("empty", null, false)]
+    [InlineData("", null, false)]
+    [InlineData("document", "prefetch", false)]
+    [InlineData("document", "prefetch;prerender", false)]
+    [InlineData(null, "prefetch", false)]
+    public void ASource_KnowsWhetherSomebodyOpenedTheAddress(string? destination, string? purpose, bool isNavigation)
+    {
+        var context = new DefaultHttpContext();
+        context.Request.Host = new HostString("Go.Example.com", 8080);
+        context.Connection.RemoteIpAddress = IPAddress.Parse("2001:db8:1:2::7");
+
+        if (destination is not null)
+        {
+            context.Request.Headers["Sec-Fetch-Dest"] = destination;
+        }
+
+        if (purpose is not null)
+        {
+            context.Request.Headers["Sec-Purpose"] = purpose;
+        }
+
+        Assert.True(NotFoundSource.TryRead(context, "2001:db8:1::/48", out NotFoundSource source));
+        Assert.Equal(new NotFoundSource("2001:db8:1::/48", "2001:db8:1:2::/64", "go.example.com", isNavigation), source);
+    }
+
+    /// <summary>Visitors choose the addresses and the hosts, so their number must not decide about the memory.</summary>
+    [Fact]
+    public void NotFoundBudget_WithMoreSourcesThanItsCapacity_StillCountsTheNextOne()
+    {
+        NotFoundEnumerationGuard guard = GuardOf(new EdgeTestClock(Now), burst: 2, capacity: 64);
+
+        for (int i = 0; i < 1_000; i++)
+        {
+            Assert.Equal(NotFoundVerdict.WithinBudget, guard.Register(Source("203.0.113.7") with { Host = $"h{i}.example.com" }));
+            Assert.InRange(guard.TrackedBudgets, 1, 64);
+        }
+
+        Drain(guard, Source("203.0.113.8"));
     }
 
     [Fact]
@@ -187,13 +323,13 @@ public sealed class RateLimitPartitionTests : IDisposable
 
         var clock = new EdgeTestClock(Now);
 
-        using var guard = new NotFoundEnumerationGuard(
+        var guard = new NotFoundEnumerationGuard(
             Options.Create(options),
             clock,
             _metrics,
             NullLogger<NotFoundEnumerationGuard>.Instance);
 
-        const string scanner = "203.0.113.0/24";
+        NotFoundSource scanner = Source("203.0.113.7");
 
         Assert.Equal(NotFoundVerdict.WithinBudget, guard.Register(scanner));
         Assert.Equal(NotFoundVerdict.Exhausted, guard.Register(scanner));
@@ -209,18 +345,16 @@ public sealed class RateLimitPartitionTests : IDisposable
     }
 
     [Fact]
-    public void NotFoundBudget_WithoutANetworkKey_IsNotCharged()
+    public void NotFoundBudget_WithoutASource_IsNotCharged()
     {
-        using var guard = new NotFoundEnumerationGuard(
+        var guard = new NotFoundEnumerationGuard(
             Options.Create(new EdgeRateLimitOptions()),
             new EdgeTestClock(Now),
             _metrics,
             NullLogger<NotFoundEnumerationGuard>.Instance);
 
-        // An unknown client cannot be banned: the key is shared by everyone whose address the proxy
-        // did not forward, so banning it would ban them all.
-        Assert.Equal(NotFoundVerdict.WithinBudget, guard.Register(string.Empty));
-        Assert.False(guard.IsShadowBanned(string.Empty));
+        Assert.Equal(NotFoundVerdict.WithinBudget, guard.Register(default));
+        Assert.False(guard.IsShadowBanned(default));
     }
 
     [Fact]
@@ -258,27 +392,51 @@ public sealed class RateLimitPartitionTests : IDisposable
         };
 
         var clock = new EdgeTestClock(Now);
-        using var guard = new NotFoundEnumerationGuard(
+        var guard = new NotFoundEnumerationGuard(
             Options.Create(options),
             clock,
             _metrics,
             NullLogger<NotFoundEnumerationGuard>.Instance);
 
-        static void Drain(NotFoundEnumerationGuard g, string key)
-        {
-            Assert.Equal(NotFoundVerdict.WithinBudget, g.Register(key));
-            Assert.Equal(NotFoundVerdict.Exhausted, g.Register(key));
-        }
-
-        Drain(guard, "198.51.100.0/24");
+        Drain(guard, Source("198.51.100.7"));
         clock.Now = clock.Now.AddMinutes(1);
-        Drain(guard, "198.51.101.0/24");
+        Drain(guard, Source("198.51.101.7"));
         clock.Now = clock.Now.AddMinutes(1);
-        Drain(guard, "198.51.102.0/24");
+        Drain(guard, Source("198.51.102.7"));
 
         // Oldest expiring ban is evicted to stay within capacity, while active newer bans stay enforced.
-        Assert.False(guard.IsShadowBanned("198.51.100.0/24"));
-        Assert.True(guard.IsShadowBanned("198.51.101.0/24"));
-        Assert.True(guard.IsShadowBanned("198.51.102.0/24"));
+        Assert.False(guard.IsShadowBanned(Source("198.51.100.7")));
+        Assert.True(guard.IsShadowBanned(Source("198.51.101.7")));
+        Assert.True(guard.IsShadowBanned(Source("198.51.102.7")));
     }
+
+    private static void Drain(NotFoundEnumerationGuard guard, NotFoundSource source)
+    {
+        int left = 100;
+
+        while (guard.Register(source) == NotFoundVerdict.WithinBudget)
+        {
+            Assert.True(left-- > 0, "The budget never ends.");
+        }
+    }
+
+    /// <summary>A visitor who opens a short link of <c>go.example.com</c>.</summary>
+    private static NotFoundSource Source(string address) => new(
+        EdgeRateLimitPartitions.NetworkKey(Hasher(), IPAddress.Parse(address)), address, "go.example.com", IsNavigation: true);
+
+    private NotFoundEnumerationGuard GuardOf(EdgeTestClock clock, int burst, int tokensPerPeriod = 1, int capacity = 50_000) => new(
+        Options.Create(new EdgeRateLimitOptions
+        {
+            NotFound = new NotFoundRateLimitOptions
+            {
+                TokensPerPeriod = tokensPerPeriod,
+                Burst = burst,
+                ReplenishmentPeriodSeconds = 60,
+                ShadowBanMinutes = 15,
+                TrackedPrefixCapacity = capacity,
+            },
+        }),
+        clock,
+        _metrics,
+        NullLogger<NotFoundEnumerationGuard>.Instance);
 }

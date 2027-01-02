@@ -122,7 +122,11 @@ public static class WebViewCatalog
     /// release, so those tokens yield no version.
     /// </remarks>
     /// <param name="userAgent">Raw user agent header value.</param>
-    /// <returns>The version, or <see langword="null"/> when the token is absent or malformed.</returns>
+    /// <returns>
+    /// The version, or <see langword="null"/> when the token is absent or malformed, or when more than
+    /// <see cref="VersionComparer.MaxInputLength"/> characters follow it. No routing rule can compare a
+    /// longer one, and the classifier keeps the answer in memory.
+    /// </returns>
     public static string? ReadAppVersion(string? userAgent)
     {
         if (string.IsNullOrEmpty(userAgent))
@@ -145,7 +149,7 @@ public static class WebViewCatalog
             length++;
         }
 
-        return length == 0 ? null : new string(tail[..length]);
+        return length is 0 or > VersionComparer.MaxInputLength ? null : new string(tail[..length]);
     }
 
     /// <summary>

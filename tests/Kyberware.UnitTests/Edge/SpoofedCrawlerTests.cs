@@ -114,7 +114,6 @@ public sealed class SpoofedCrawlerTests : IAsyncLifetime
 
     public async ValueTask DisposeAsync()
     {
-        _guard.Dispose();
         _metrics.Dispose();
         await _services.DisposeAsync();
     }

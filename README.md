@@ -102,7 +102,7 @@ An edge node looks for a short link in L1, then in L2, and then in L3. It copies
 | **L3** | PostgreSQL, on disk | The complete installation | No end |
 
 - **Size of L1:** L1 takes at most a quarter of the memory limit of an edge node. When it is full, the edge node first deletes the entries that it did not use for the longest time.
-- **Other lifetimes:** An association file stays in the caches for 15 minutes. A slug or an association file that does not exist stays there for 15 seconds. A network that asks for too many of these slugs gets HTTP `404` for each short link for 15 minutes ([Rate Limits](#rate-limits)).
+- **Other lifetimes:** An association file stays in the caches for 15 minutes. A slug or an association file that does not exist stays there for 15 seconds. An address that asks for too many of these slugs gets HTTP `404` for each short link of this domain for 15 minutes. A network has a limit of its own ([Rate Limits](#rate-limits)).
 - **Changes:** When you change a short link or a custom domain, the control plane first writes the change to PostgreSQL. Then it deletes the entries of this short link or domain in Valkey, and tells all edge nodes to delete their own copies (channel `kyberware:cache:invalidation`).
 - **Read replica of PostgreSQL** (`ConnectionStrings__PostgresRead`): A replica gets each change a little later. Thus the edge nodes delete the entries a second time, 3 to 6 seconds later. If the replica is more than 3 seconds behind, an old value can stay in use for up to 10 minutes.
 - **Clicks:** A redirect never waits for the statistics. An edge node keeps up to 100,000 click events in memory. It writes them to PostgreSQL when it has 5,000 events, or after 250 ms. If the process stops abnormally, it loses the events in memory.
@@ -654,7 +654,7 @@ The migration ends with `because this belongs to the role` when a service owns a
 
 Country rules and country statistics need a GeoIP database in the MaxMind format, a City or a Country edition. Rules and statistics for regions need a City edition. Kyberware does not include such a database. You can supply the file yourself, or the control plane downloads it and refreshes it every 7 days.
 
-Each edge node looks at the file every 5 minutes, and loads a new file without a restart. If the new file is not correct, the edge node keeps its data. The edge node holds the file in memory. For a large City edition, increase its memory limit by two times the size of the file. The settings are `KYBERWARE_EDGE_MEMORY`, and `edge.resources.limits.memory` with Helm.
+Each edge node looks at the file every 5 minutes, and loads a new file without a restart. If the new file is not correct, the edge node keeps its data. The edge node holds the file in memory. For a large City edition, increase its memory limit by two times the size of the file. The settings are `KYBERWARE_EDGE_MEMORY`, and `edge.resources.limits.memory` with Helm. When the memory is too small for a file, the edge node does not load it, and its log names these settings.
 
 > **NOTICE — License of the Data:** You use the data under the license of its provider, for example the [GeoLite license](https://www.maxmind.com/en/geolite2/eula). This license asks you to name the source. An example is "This product includes GeoLite Data created by MaxMind, available from https://www.maxmind.com". It also asks you to delete an old database within 30 days after a newer one is available.
 
@@ -791,7 +791,8 @@ A client that exceeds a limit gets HTTP `429`. A **network** is a `/24` range of
 |---|---|---|
 | **Edge nodes** | | |
 | Visits, for each network | 600 per minute | `Kyberware:RateLimits:Edge:Resolve:PermitsPerWindow` |
-| Visits of slugs that do not exist, for each network | 40 at once, and then 20 per minute | `Kyberware:RateLimits:Edge:NotFound` |
+| Visits of slugs that do not exist, for each address and domain | 40 at once, and then 20 per minute | `Kyberware:RateLimits:Edge:NotFound` |
+| Visits of slugs that do not exist, for each network and domain | 200 at once, and then 100 per minute | 5 times the two values above |
 | QR codes, for each address | 30 per minute | `Kyberware:RateLimits:Edge:Qr` |
 | **Management API** | | |
 | New short links, for each API key | 60 per minute, but 10 per minute in the first 7 days of a tenant | `Kyberware:RateLimits:LinkCreatePerMinute`, `Kyberware:RateLimits:NewTenantLinkCreatePerMinute` |
@@ -821,7 +822,10 @@ A client that exceeds a limit gets HTTP `429`. A **network** is a `/24` range of
 
 - **"See below":** The setting is in the section `Kyberware:RateLimits` of the control plane. [AttributionOptions.cs](src/Kyberware.Control/Features/Attribution/AttributionOptions.cs) has its name. A new release can change these names.
 - **The last three limits:** With Helm, they are in `control.config.rateLimits`. All clients of a tenant without a public address share 20 times each of these limits (see "Proxy" below). The value `0` switches a limit off for all clients. Without the limit of `/v1/resolve-link`, each person who has an SDK key can test any number of slugs.
-- **Slugs that do not exist, on the edge nodes:** Above the limit, the network gets HTTP `429` one time. Then it gets HTTP `404` for each short link for 15 minutes, also for a short link that exists.
+- **Slugs that do not exist, on the edge nodes:**
+  - Above the limit, the address gets HTTP `429` one time. Then it gets HTTP `404` for each short link of this domain for 15 minutes, also for a short link that exists. With IPv6, an address is a `/64` range.
+  - Above the limit of a network, the same applies to all its addresses, also to an address that did not open such a slug. One address alone cannot get there, because its own limit is lower.
+  - A browser marks its requests for images and for other parts of a web page (`Sec-Fetch-Dest`). It also marks a request that it sends before a person opens the link (`Sec-Purpose`). All these requests have a limit of their own. Above it, a person can still open the short links.
 - **Checks of a key:** After a check, the control plane keeps a correct key in memory for 60 seconds, and does not check it again during this time (`Kyberware:Identity:CredentialCacheSeconds`). Requests with the same key that arrive during a check wait for its result. When the key is correct, they do not count. Above the limit, nobody checks the key, and the request gets HTTP `429`, also with a correct key. The SDKs keep their events then, and send them later.
 - **Checks of keys at the same time:** Each check needs about 19 MiB of memory and one processor. When a replica makes its largest number of checks, the next 100 wait for up to 3 seconds. Requests with the same key wait together as one check. A request whose check does not get its turn receives HTTP `429` with `Retry-After: 10`, also with a correct key. A correct key in memory needs no check, so its requests do not wait.
 - **Reports at the same time:** A report counts for its tenant until the client has the complete answer. A request above the limit waits up to 10 seconds. At most 16 requests of a tenant can wait. Each other request gets HTTP `429`, and `Retry-After` says when the client can send it again. A stream waits for each count as long as necessary, and it does not end. If `Maximum Pool Size` in `ConnectionStrings:Postgres` is less than 14, a replica permits two reports fewer than this number, but at least one. Thus the background jobs always find a database connection.
@@ -1125,7 +1129,7 @@ First find the service that does not work, and read its log ([Check the State](#
 | No domain answers, and `docker compose ps -a` shows that `caddy` starts again and again. | `deploy/Caddyfile` has a mistake. | Do steps 3 and 4 for Docker Compose in [Add a Custom Domain](#add-a-custom-domain). Step 3 names the mistake. |
 | The API and the short links that are not in a cache return HTTP `503`. `/readyz` shows `database: Degraded`. | PostgreSQL does not answer, or the role of the edge nodes has no rights. | Run `docker compose logs postgres`, and then `docker compose up -d postgres`. If the log of the edge nodes has `permission denied`, see the next table. |
 | Country rules do not match, and `/readyz` shows `resolve: Degraded`. | An edge node has no GeoIP database at `KYBERWARE_GEOIP_PATH`. | Look for `Geographic database` in the log of the edge nodes. If the control plane downloads the file, look for `geoip-update` in its log. |
-| All short links return HTTP `404`, but only for some visitors. | Their network opened too many slugs that do not exist ([Rate Limits](#rate-limits)). | Wait 15 minutes. If this occurs frequently, make sure that the edge nodes see the real address of each visitor. |
+| All short links of a domain return HTTP `404`, but only for some visitors. | Their address, or the addresses of their network together, opened too many slugs that do not exist ([Rate Limits](#rate-limits)). | Wait 15 minutes. If this occurs frequently, make sure that the edge nodes see the real address of each visitor. |
 | The consent form of the interstitial (`POST /_dl/consent`) fails. | Valkey does not answer. | Run `docker compose logs valkey`, and then `docker compose up -d valkey`. |
 | Universal Links or App Links do not open the app. | Apple and Google do not trust the certificate, for example with `KYBERWARE_TLS=internal`. | Set `KYBERWARE_TLS` to your e-mail address, and use a public custom domain. Then run `kyberware domains verify <domain>`. |
 | SDK requests return HTTP `429`. | All clients share the network of a proxy or of your own server, or the control plane sees no public address. | See the points "Proxy" and "Your own server" of [Rate Limits](#rate-limits). |
@@ -1140,6 +1144,7 @@ First find the service that does not work, and read its log ([Check the State](#
 |---|---|---|
 | Edge node, control plane | `has a new name since 1.0.0-b1` | A setting has its old name, and its value is not the default. Give the new name in the message the same value. Then you can remove the old name. |
 | Edge node, control plane | `Kyberware:Crypto:Keys` | A variable of your own signing key is not correct, and the message names it ([Correct Your Own Signing Key](#correct-your-own-signing-key)). |
+| Edge node | `has memory for` | The GeoIP database is too large for the memory of the edge node. Increase `KYBERWARE_EDGE_MEMORY`, or `edge.resources.limits.memory` with Helm, by two times the size of the file. |
 | Edge node | `permission denied for table links` | Run `docker compose run --rm migrate` or `helm upgrade`. The migration gives the role of the edge nodes its rights. |
 | `migrate` | `ConnectionStrings__PostgresControl` or `ConnectionStrings__PostgresEdge` | A role has no name or no password, its password is wrong, or it does not exist on an external server. Set the name and the password of both roles in `deploy/.env` ([Database Roles](#database-roles)). |
 | `migrate` | `password authentication failed for user "kyberware"` | `POSTGRES_PASSWORD` is not the password in PostgreSQL ([Change a Password](#change-a-password)). |
