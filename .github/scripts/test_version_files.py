@@ -47,7 +47,7 @@ RELEASE_FILES = {
     "sdk/web/README.md": (
         "Version `{version}`{stage}.\n"
         "curl -O https://example.com/releases/download/v{version}/x.tgz\n"
-        "npm install ./kyberware-web-{version}.tgz\n"
+        "npm install ./magors-kyberware-web-{version}.tgz\n"
     ),
     "sdk/android/README.md": (
         "Version `{version}`{stage}.\n"

@@ -33,7 +33,7 @@ ROOT = SCRIPT_PATH.parents[2]
 V = "1.0.0-b1"
 
 PACKAGE = {
-    "name": "@kyberware/web", "version": V, "license": "MIT", "type": "module",
+    "name": "@magors/kyberware-web", "version": V, "license": "MIT", "type": "module",
     "main": "./dist/index.cjs", "module": "./dist/index.js", "types": "./dist/index.d.ts",
     "exports": {".": {"import": {"types": "./dist/index.d.ts", "default": "./dist/index.js"}}, "./package.json": "./package.json"},
     "repository": {"type": "git", "url": "git+https://github.com/MAGORS-organisation/Kyberware.NET.git", "directory": "sdk/web"},
@@ -127,8 +127,8 @@ class SdkPackageTests(unittest.TestCase):
     # ---- the npm package ---------------------------------------------------------------------------------------------
 
     def web(self, package: dict | None = None, files: dict[str, str | bytes | None] | None = None,
-            name: str = f"kyberware-web-{V}.tgz", extra: tuple[str, ...] = (), more: bytes = b"") -> Path:
-        notice = f"/*! @kyberware/web v{V} | MIT License | x */"
+            name: str = f"magors-kyberware-web-{V}.tgz", extra: tuple[str, ...] = (), more: bytes = b"") -> Path:
+        notice = f"/*! @magors/kyberware-web v{V} | MIT License | x */"
         content = {file: notice for file in sdk.NPM_FILES} | {"dist/index.cjs": f"'use strict';\n\n{notice}"}
         content |= {"LICENSE": (ROOT / "sdk/web/LICENSE").read_text(encoding="utf-8"), "README.md": "[a](https://example.com) [b](#use)",
                     "package.json": json.dumps(package or PACKAGE)}
@@ -142,7 +142,7 @@ class SdkPackageTests(unittest.TestCase):
     def test_a_complete_npm_package_passes(self) -> None:
         with contextlib.redirect_stdout(io.StringIO()) as output:
             sdk.check_web(self.web(), V)
-        self.assertIn(f"kyberware-web-{V}.tgz is complete", output.getvalue())
+        self.assertIn(f"magors-kyberware-web-{V}.tgz is complete", output.getvalue())
 
     def test_an_npm_package_with_a_mistake_is_refused(self) -> None:
         cases = {
@@ -165,7 +165,7 @@ class SdkPackageTests(unittest.TestCase):
             "LICENSE differs": {"files": {"LICENSE": "x"}},
             "licence notice": {"files": {"dist/kyberware.global.js": "var x"}},
             "relative addresses": {"files": {"README.md": "[a](../../README.md)"}},
-            "the file must be": {"name": "kyberware-web.tgz"},
+            "the file must be": {"name": "magors-kyberware-web.tgz"},
         }
         for message, arguments in cases.items():
             with self.subTest(message), self.refused(message):
@@ -377,7 +377,7 @@ class SdkPackageTests(unittest.TestCase):
         with self.refused("no provenance"):
             self.state({"beta": V}, (V,), attestations=None)
         # The first message is the one that a person can do something about.
-        with self.refused("beta names None, not 1.0.0-b1.* npm dist-tag add @kyberware/web@1.0.0-b1 beta$"):
+        with self.refused("beta names None, not 1.0.0-b1.* npm dist-tag add @magors/kyberware-web@1.0.0-b1 beta$"):
             self.state({}, (V,), attestations=None)
 
     def test_a_dist_tag_names_the_newest_version_of_its_stage(self) -> None:
@@ -385,7 +385,7 @@ class SdkPackageTests(unittest.TestCase):
         # The other stages do not count, and neither does a version that breaks the versioning rule.
         self.assertEqual(self.state({"beta": V}, ("1.1.0-a1", V, "1.0.0-RC1", "1.0.0", "9.0.0-beta.1")), "published")
         # Two jobs published at the same time, and b1 was the last one.
-        with self.refused("beta names 1.0.0-b1, not 1.0.0-b2.* npm dist-tag add @kyberware/web@1.0.0-b2 beta$"):
+        with self.refused("beta names 1.0.0-b1, not 1.0.0-b2.* npm dist-tag add @magors/kyberware-web@1.0.0-b2 beta$"):
             self.state({"beta": V}, (V, "1.0.0-b2"))
 
     def test_an_older_version_does_not_take_the_dist_tag(self) -> None:
@@ -400,9 +400,9 @@ class SdkPackageTests(unittest.TestCase):
                 self.assertEqual(self.state(tags, versions, version), "absent")
 
     def test_latest_is_never_a_pre_release(self) -> None:
-        with self.refused("latest is the pre-release 1.0.0-b1.* npm dist-tag add @kyberware/web@1.0.0 latest"):
+        with self.refused("latest is the pre-release 1.0.0-b1.* npm dist-tag add @magors/kyberware-web@1.0.0 latest"):
             self.state({"latest": V, "beta": V}, ("1.0.0", "0.9.0", "1.1.0-b1", V))
-        with self.refused("npm dist-tag add @kyberware/web@0.0.0 latest"):
+        with self.refused("npm dist-tag add @magors/kyberware-web@0.0.0 latest"):
             self.state({"latest": V, "beta": V}, (V,))
 
     def serve(self, answers: dict[str, list[tuple]]) -> tuple[str, list[tuple[str, Message, bytes]]]:
@@ -441,17 +441,17 @@ class SdkPackageTests(unittest.TestCase):
             # None of these ends the wait: too many requests, an error, an error whose text is not complete, the page of a
             # proxy, and an answer that is not an object.
             answers = [(429, b""), (503, b"later"), (500, b"x", 9), (200, b"<html>"), (200, b"[]")]
-            address, requests = self.serve({"/@kyberware%2fweb": [*answers, *((200, json.dumps(d).encode()) for d in documents)]})
+            address, requests = self.serve({"/@magors%2fkyberware-web": [*answers, *((200, json.dumps(d).encode()) for d in documents)]})
             sdk.npm_verify(address, archive, V, wait=2)
             return requests
 
         before = self.document(archive, {}, ())
         requests = verify(before, self.document(archive, {"beta": V}, (V,)))
         # npm keeps the answer for some minutes, but not the one with this parameter.
-        self.assertEqual({path for path, *_ in requests}, {"/@kyberware%2fweb?write=true"})
+        self.assertEqual({path for path, *_ in requests}, {"/@magors%2fkyberware-web?write=true"})
         with self.refused("npm does not show 1.0.0-b1 after"):
             verify(before)
-        with self.refused("npm dist-tag add @kyberware/web@1.0.0-b1 beta"):
+        with self.refused("npm dist-tag add @magors/kyberware-web@1.0.0-b1 beta"):
             verify(self.document(archive, {}, (V,)))
 
     def test_a_package_that_npm_does_not_know_needs_its_set_up_first(self) -> None:
@@ -471,13 +471,13 @@ class SdkPackageTests(unittest.TestCase):
 
     def test_the_workflow_can_call_each_command_for_npm(self) -> None:
         web = self.web()
-        known, _ = self.serve({"/@kyberware%2fweb": [(200, json.dumps(self.document(web, {}, ())).encode())]})
+        known, _ = self.serve({"/@magors%2fkyberware-web": [(200, json.dumps(self.document(web, {}, ())).encode())]})
         nothing, _ = self.serve({})
         cases = [
             ("npm-state", (known,), 0, "absent\n", ""),
-            ("npm-state", (nothing,), 1, "", "npm does not know @kyberware/web"),
+            ("npm-state", (nothing,), 1, "", "npm does not know @magors/kyberware-web"),
             ("npm-verify", (known, "--wait", "0"), 1, "", "npm does not show 1.0.0-b1 after"),
-            ("npm-verify", (nothing, "--wait", "0"), 1, "", "npm does not know @kyberware/web"),
+            ("npm-verify", (nothing, "--wait", "0"), 1, "", "npm does not know @magors/kyberware-web"),
         ]
         for command, options, code, answer, problem in cases:
             output, errors = io.StringIO(), io.StringIO()
@@ -523,7 +523,7 @@ class SdkPackageTests(unittest.TestCase):
                 self.assertEqual(output.getvalue(), "")
 
     def test_the_answer_of_npm_cannot_give_a_command_to_the_workflow(self) -> None:
-        address, _ = self.serve({"/@kyberware%2fweb": [(400, b"100%\r::stop-commands::x\n::add-mask::y")]})
+        address, _ = self.serve({"/@magors%2fkyberware-web": [(400, b"100%\r::stop-commands::x\n::add-mask::y")]})
         errors = io.StringIO()
         with contextlib.redirect_stderr(errors):
             self.assertEqual(sdk.main(["npm-state", str(self.web()), "--version", V, "--registry", address]), 1)

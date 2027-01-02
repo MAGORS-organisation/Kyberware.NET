@@ -1,5 +1,5 @@
 /**
- * Public type surface of `@kyberware/web`.
+ * Public type surface of `@magors/kyberware-web`.
  *
  * The wire format of the Kyberware HTTP API is snake_case (`Kyberware.Domain.Contracts.SdkContracts`). The
  * public TypeScript surface is camelCase. The translation between the two happens in `api.ts`

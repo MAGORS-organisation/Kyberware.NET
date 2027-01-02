@@ -969,7 +969,7 @@ jobs:
           ANDROID_SHA256: ${{ needs.sdk-android.outputs.sha256 }}
         run: |
           release="${VERSION%%+*}"
-          web="assets/sdk/kyberware-web-$release.tgz"
+          web="assets/sdk/magors-kyberware-web-$release.tgz"
           android="assets/sdk/kyberware-sdk-android-$release-maven.zip"
           if [ "$(find assets/sdk -mindepth 1 | wc -l)" -ne 2 ]; then
             echo "::error::assets/sdk must have the two packages and nothing else"; ls -lA assets/sdk; exit 1
@@ -1084,7 +1084,7 @@ jobs:
 
           | Platform | What to install |
           |---|---|
-          | Web | `kyberware-web-@V@.tgz`, a package for npm: [sdk/web/README.md](https://github.com/@REPO@/blob/@TAG@/sdk/web/README.md#install) |
+          | Web | `magors-kyberware-web-@V@.tgz`, a package for npm: [sdk/web/README.md](https://github.com/@REPO@/blob/@TAG@/sdk/web/README.md#install) |
           | Android | `kyberware-sdk-android-@V@-maven.zip`, a Maven repository in a folder: [sdk/android/README.md](https://github.com/@REPO@/blob/@TAG@/sdk/android/README.md#install) |
           | iOS | `.package(url: "https://github.com/@REPO@", exact: "@V@")`: [sdk/ios/README.md](https://github.com/@REPO@/blob/@TAG@/sdk/ios/README.md#install) |
 
@@ -1128,7 +1128,7 @@ jobs:
               echo "::error::notes.md does not name kyberware-cli-${release}-${name}"; problems=1
             fi
           done
-          for name in "kyberware-web-${release}.tgz" "kyberware-sdk-android-${release}-maven.zip"; do
+          for name in "magors-kyberware-web-${release}.tgz" "kyberware-sdk-android-${release}-maven.zip"; do
             if ! grep -qF "$name" notes.md; then echo "::error::notes.md does not name $name"; problems=1; fi
           done
           if grep -nE '@V@|@TAG@|@REPO@|@RUNTIME@|<v>' notes.md; then

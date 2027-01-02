@@ -1,7 +1,7 @@
 # Kyberware Web SDK
 
 **Audience:** developers of websites. You do not need experience with Kyberware.
-**Purpose:** this guide says how to add the SDK (`@kyberware/web`) to a website, how to use it, and how to remove it.
+**Purpose:** this guide says how to add the SDK (`@magors/kyberware-web`) to a website, how to use it, and how to remove it.
 
 License: MIT. Version `1.0.0-a3`, an alpha.
 
@@ -66,7 +66,7 @@ The package is not on npm yet. Each release from `1.0.0-b1` on has it as a file.
 1. Download the package into the folder of your project. In Windows PowerShell 5.1, write `curl.exe` in place of `curl`.
 
    ```sh
-   curl -fsSLO https://github.com/MAGORS-organisation/Kyberware.NET/releases/download/v1.0.0-a3/kyberware-web-1.0.0-a3.tgz
+   curl -fsSLO https://github.com/MAGORS-organisation/Kyberware.NET/releases/download/v1.0.0-a3/magors-kyberware-web-1.0.0-a3.tgz
    ```
 
 2. Check the signature of the package, as
@@ -78,19 +78,19 @@ The package is not on npm yet. Each release from `1.0.0-b1` on has it as a file.
 1. Install the package:
 
    ```sh
-   npm install ./kyberware-web-1.0.0-a3.tgz
+   npm install ./magors-kyberware-web-1.0.0-a3.tgz
    ```
 
-2. If your `.gitignore` has the line `*.tgz`, add the line `!kyberware-web-*.tgz` below it.
+2. If your `.gitignore` has the line `*.tgz`, add the line `!magors-kyberware-web-*.tgz` below it.
 3. Add the file to your version control. Each computer that builds your site needs it.
-4. **Verification:** Run `npm ls @kyberware/web`. The output must have the version of this guide.
+4. **Verification:** Run `npm ls @magors/kyberware-web`. The output must have the version of this guide.
 
 **Without a bundler,** continue with these steps:
 
 1. Unpack the package:
 
    ```sh
-   tar -xzf kyberware-web-1.0.0-a3.tgz
+   tar -xzf magors-kyberware-web-1.0.0-a3.tgz
    ```
 
 2. Copy the file `package/dist/kyberware.global.js` to your own server.
@@ -106,7 +106,7 @@ The SDK sends nothing to Kyberware before the visitor gives a consent.
 1. Create the client in a module of your site, for example `kyberware.ts`:
 
    ```ts
-   import { createKyberware } from '@kyberware/web';
+   import { createKyberware } from '@magors/kyberware-web';
 
    export const kyberware = createKyberware({
      endpoint: 'https://go.example.com',
@@ -209,7 +209,7 @@ from it.
 1. Add this function to your site, for example in `short-link.ts`:
 
    ```ts
-   import { KyberwareError, isDeterministic } from '@kyberware/web';
+   import { KyberwareError, isDeterministic } from '@magors/kyberware-web';
    import { kyberware } from './kyberware';
 
    export async function findShortLink(): Promise<void> {

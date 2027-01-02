@@ -157,8 +157,8 @@ done
 for file in sdk/web/README.md sdk/android/README.md; do
   pins "$file" '/releases/download/v<version>/' '/releases/download/v' '[0-9A-Za-z.+-]*' '/'
 done
-pins sdk/web/README.md 'kyberware-web-….tgz' 'kyberware-web-' '[0-9A-Za-z.+-]*' '[.]tgz'
-pins sdk/web/README.md '@kyberware/web@<version>' '@kyberware/web@' '[0-9][0-9A-Za-z.+-]*' '' optional
+pins sdk/web/README.md 'magors-kyberware-web-….tgz' 'magors-kyberware-web-' '[0-9A-Za-z.+-]*' '[.]tgz'
+pins sdk/web/README.md '@magors/kyberware-web@<version>' '@magors/kyberware-web@' '[0-9][0-9A-Za-z.+-]*' '' optional
 pins sdk/android/README.md 'kyberware-sdk-android-…-maven.zip' 'kyberware-sdk-android-' '[0-9A-Za-z.+-]*' '-maven[.]zip'
 pins sdk/android/README.md 'net.kyberware:kyberware-sdk:…' 'net[.]kyberware:kyberware-sdk:' '[0-9A-Za-z.+-]*' ''
 pins sdk/ios/README.md 'exact: "…"' 'exact:[[:space:]]*"' '[^"]*' '"'

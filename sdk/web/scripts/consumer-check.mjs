@@ -17,7 +17,7 @@ if (archive === undefined || npm === undefined) {
   process.exit(2);
 }
 const { version } = JSON.parse(readFileSync(join(root, 'package.json'), 'utf8'));
-const project = mkdtempSync(join(tmpdir(), 'kyberware-web-'));
+const project = mkdtempSync(join(tmpdir(), 'magors-kyberware-web-'));
 
 /** Runs a script of Node.js in the project. Its messages go to the log. */
 const run = (...args) => execFileSync(process.execPath, args, { cwd: project, stdio: 'inherit' });
@@ -35,8 +35,8 @@ try {
   const options = ['--offline', '--ignore-scripts', '--no-audit', '--no-fund'];
   run(npm, 'install', `./${basename(archive)}`, ...options);
   run(npm, 'ci', ...options);
-  expect('ES module', print('--input-type=module', '-e', "import { VERSION } from '@kyberware/web'; console.log(VERSION)"), version);
-  expect('CommonJS module', print('-e', "console.log(require('@kyberware/web').VERSION)"), version);
+  expect('ES module', print('--input-type=module', '-e', "import { VERSION } from '@magors/kyberware-web'; console.log(VERSION)"), version);
+  expect('CommonJS module', print('-e', "console.log(require('@magors/kyberware-web').VERSION)"), version);
 
   // Node.js has one set of declarations for an ES module (.mts) and another one for a CommonJS module (.cts).
   for (const [module, resolution, ...files] of [
@@ -52,7 +52,7 @@ try {
 
   const page = { console, URL, URLSearchParams, setTimeout, clearTimeout };
   page.globalThis = page;
-  vm.runInNewContext(readFileSync(join(project, 'node_modules/@kyberware/web/dist/kyberware.global.js'), 'utf8'), page);
+  vm.runInNewContext(readFileSync(join(project, 'node_modules/@magors/kyberware-web/dist/kyberware.global.js'), 'utf8'), page);
   expect('script tag', page.Kyberware.VERSION, version);
   expect('names of the script tag', Object.keys(page.Kyberware).sort().join(' '),
     'CHANNELS KyberwareError PROBLEM_CODES VERSION createKyberware detect getInstance isDeterministic');

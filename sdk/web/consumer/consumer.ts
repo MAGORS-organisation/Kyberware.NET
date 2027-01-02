@@ -12,7 +12,7 @@ import {
   detect,
   isDeterministic,
   requiresUserTapForAppLink,
-} from '@kyberware/web';
+} from '@magors/kyberware-web';
 import type {
   Channel,
   DevicePlatform,
@@ -36,7 +36,7 @@ import type {
   SmartBannerHandle,
   SmartBannerOptions,
   SmartBannerStrings,
-} from '@kyberware/web';
+} from '@magors/kyberware-web';
 
 /** Does not compile when one of the values has a different type. */
 function expect<T>(...values: T[]): void {

@@ -48,7 +48,7 @@ STAGES = ("a", "b", "RC", None)
 # Only a stable version gets latest, because `npm install <name>` installs it.
 DIST_TAGS = {"a": "alpha", "b": "beta", "RC": "next", None: "latest"}
 
-NPM_NAME = "@kyberware/web"
+NPM_NAME = "@magors/kyberware-web"
 NPM_FILES = {
     "LICENSE", "README.md", "package.json",
     "dist/index.js", "dist/index.js.map", "dist/index.d.ts",
@@ -127,7 +127,7 @@ def npm_header(file: tarfile.TarInfo) -> bytes:
 
 
 def check_web(archive: Path, version: str) -> None:
-    require(archive.name == f"kyberware-web-{version}.tgz", f"the file must be kyberware-web-{version}.tgz, not {archive.name}")
+    require(archive.name == f"magors-kyberware-web-{version}.tgz", f"the file must be magors-kyberware-web-{version}.tgz, not {archive.name}")
     size = archive.stat().st_size
     require(size <= NPM_MAX_BYTES, f"{archive.name} has {size} bytes, more than {NPM_MAX_BYTES}")
     unpacker = zlib.decompressobj(wbits=31)  # 31: a gzip file, with its checksum

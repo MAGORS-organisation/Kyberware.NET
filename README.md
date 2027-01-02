@@ -1357,7 +1357,7 @@ Your webhook endpoints, a ClickHouse server, and earlier exports can have copies
 
 | Platform | Package | Minimum version | Guide |
 |---|---|---|---|
-| **Web** | `@kyberware/web` | ES2020. The build for a script tag has less than 10 kB (gzip). | [sdk/web/README.md](sdk/web/README.md) |
+| **Web** | `@magors/kyberware-web` | ES2020. The build for a script tag has less than 10 kB (gzip). | [sdk/web/README.md](sdk/web/README.md) |
 | **Android** | `net.kyberware:kyberware-sdk` | Android 7.0 (API 24) | [sdk/android/README.md](sdk/android/README.md) |
 | **iOS** | `KyberwareSDK` (SwiftPM) | iOS 15.0, Swift 6 | [sdk/ios/README.md](sdk/ios/README.md) |
 

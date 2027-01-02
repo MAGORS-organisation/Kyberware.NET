@@ -312,6 +312,14 @@ management API. The steps are for an upgrade from `1.0.0-a3`. From `1.0.0-a2`, a
 - **Install commands of the SDKs:** you do not have to build a package of an SDK from the source anymore. The guides have
   the new commands: [Web](sdk/web/README.md#install), [Android](sdk/android/README.md#install), and
   [iOS](sdk/ios/README.md#install). In your Android project, replace `mavenLocal()` with the folder that the guide names.
+- **Websites that install the Web SDK as a package:** the package is now `@magors/kyberware-web`. Before, it was
+  `@kyberware/web`. Do these steps when you update the SDK:
+  1. Run `npm uninstall @kyberware/web`.
+  2. Install the new package, as the [guide](sdk/web/README.md#install) says.
+  3. In your source code and in the settings of your build, replace `@kyberware/web` with `@magors/kyberware-web`.
+
+  The data in the browser and the object `Kyberware` of the script tag keep their names. Thus a visitor keeps the
+  installation ID and the consent.
 - **iOS apps that use `KyberwareMatchType.none`:** write `KyberwareMatchType.noMatch` when you update the SDK. Look for
   `.none` in your source code, because the compiler does not stop at each place:
   - `answer.matchType == .none` is always `false` now. The compiler gives only a warning.
@@ -461,7 +469,7 @@ management API. The steps are for an upgrade from `1.0.0-a3`. From `1.0.0-a2`, a
   Graph values. `apps edit --play-signing-fingerprints` saves nothing when the application already has these values.
   `keys create` always shows the scopes of the new key. Before, it did not know them with `--json`, or when it could not read
   the list of the keys.
-- **Packages of the SDKs:** each release has the Web SDK (`kyberware-web-<version>.tgz`) and the Android SDK
+- **Packages of the SDKs:** each release has the Web SDK (`magors-kyberware-web-<version>.tgz`) and the Android SDK
   (`kyberware-sdk-android-<version>-maven.zip`) as signed files. npm installs the Web SDK from this file.
   The Android SDK is a Maven repository in an archive, with the sources and the documentation. The Web SDK is not on npm
   yet. ([#22](https://github.com/MAGORS-organisation/Kyberware.NET/issues/22))
@@ -760,6 +768,8 @@ management API. The steps are for an upgrade from `1.0.0-a3`. From `1.0.0-a2`, a
   Before, these calls threw this exception, and could end the app. The other calls still throw it.
 - **iOS SDK, answer without a match:** `KyberwareMatchType.none` is `KyberwareMatchType.noMatch` now. In Swift, `.none` after
   an optional value means `nil`, and not this case. The value that the control plane sends is still `none`.
+- **Web SDK, name of the package:** `@magors/kyberware-web` replaces `@kyberware/web`. The list for websites at the start of
+  this version has the steps.
 - **Web SDK:** the entry `kyberware.consent` now also has two numbers: how often each consent changed. The entry
   `kyberware.resolve` now also has the click identifiers (`dl_cid`) for which `resolve()` asked in this tab. The SDK does
   not write the entry `__kyberware_probe__` into the storage of the browser anymore. If your privacy notice names these

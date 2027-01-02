@@ -3,7 +3,8 @@
 #
 #   check  downloads the package from the release, verifies that release.yml signed it for this tag, checks its content,
 #          and asks npm whether it has this version already
-#   npm    publishes @kyberware/web with trusted publishing: a short-lived identity of this workflow, no token, provenance
+#   npm    publishes @magors/kyberware-web with trusted publishing: a short-lived identity of this workflow, no token,
+#          provenance
 #
 # It builds nothing, so npm and the GitHub release have the same bytes. Nobody can change a published version. Therefore
 # a person must approve the job npm, in an environment.
@@ -23,9 +24,9 @@
 # Set-up, once, and the variable last:
 #   1. The environment npm, with a required reviewer and the deployment tag rule v*. The check job refuses an environment
 #      without a required reviewer, because GitHub makes a missing environment without any protection.
-#   2. On npm, the free organisation "kyberware", and a first version of the package from a person, because a package must
-#      exist before it can have a trusted publisher: an empty @kyberware/web@0.0.0. It gets the dist-tag latest, which a
-#      pre-release must never have.
+#   2. On npm, the free organisation "magors", and a first version of the package from a person, because a package must
+#      exist before it can have a trusted publisher: an empty @magors/kyberware-web@0.0.0. It gets the dist-tag latest,
+#      which a pre-release must never have.
 #   3. In the settings of the package, the trusted publisher: organisation MAGORS-organisation, repository Kyberware.NET,
 #      workflow publish-sdks.yml, environment npm, allowed action "npm publish". It expires when it is not used within 2
 #      days.
@@ -84,7 +85,7 @@ jobs:
           VERSION: ${{ steps.tag.outputs.version }}
           IDENTITY: https://github.com/${{ github.repository }}/.github/workflows/release.yml@${{ github.ref }}
         run: |
-          name="kyberware-web-$VERSION.tgz"
+          name="magors-kyberware-web-$VERSION.tgz"
           mkdir packages
           gh release download "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --dir packages --pattern "$name" --pattern "$name.sigstore.json"
           cosign verify-blob --bundle "packages/$name.sigstore.json" \
@@ -115,7 +116,7 @@ jobs:
             echo "::error::The environment npm has no required reviewer. The header of publish-sdks.yml has the set-up."
             exit 1
           fi
-          state="$(python3 .github/scripts/sdk-package.py npm-state "packages/kyberware-web-$VERSION.tgz" --version "$VERSION")"
+          state="$(python3 .github/scripts/sdk-package.py npm-state "packages/magors-kyberware-web-$VERSION.tgz" --version "$VERSION")"
           echo "state=$state" >> "$GITHUB_OUTPUT"
           echo "npm before this run: version $VERSION is $state." >> "$GITHUB_STEP_SUMMARY"
 
@@ -141,7 +142,7 @@ jobs:
       cancel-in-progress: false
     environment:
       name: npm
-      url: https://www.npmjs.com/package/@kyberware/web/v/${{ needs.check.outputs.version }}
+      url: https://www.npmjs.com/package/@magors/kyberware-web/v/${{ needs.check.outputs.version }}
     permissions:
       contents: read
       id-token: write # npm accepts this identity instead of a token
@@ -168,7 +169,7 @@ jobs:
       - name: Look at npm again
         id: npm
         run: |
-          state="$(python3 .github/scripts/sdk-package.py npm-state "packages/kyberware-web-$VERSION.tgz" --version "$VERSION")"
+          state="$(python3 .github/scripts/sdk-package.py npm-state "packages/magors-kyberware-web-$VERSION.tgz" --version "$VERSION")"
           echo "state=$state" >> "$GITHUB_OUTPUT"
 
       # With trusted publishing, npm adds the provenance also without the flag. But when a request of npm fails, it then
@@ -177,7 +178,7 @@ jobs:
         if: ${{ steps.npm.outputs.state == 'absent' }}
         run: |
           tag="$(python3 .github/scripts/sdk-package.py npm-tag "$VERSION")"
-          npm publish "./packages/kyberware-web-$VERSION.tgz" --access public --provenance --tag "$tag"
+          npm publish "./packages/magors-kyberware-web-$VERSION.tgz" --access public --provenance --tag "$tag"
 
       - name: Verify the bytes, the dist-tags and the provenance
-        run: python3 .github/scripts/sdk-package.py npm-verify "packages/kyberware-web-$VERSION.tgz" --version "$VERSION"
+        run: python3 .github/scripts/sdk-package.py npm-verify "packages/magors-kyberware-web-$VERSION.tgz" --version "$VERSION"
