@@ -44,6 +44,7 @@ internal sealed class LoopbackCallback
     public void Open(Uri address)
     {
         Address = address;
+        Parameters.Clear();
         foreach (KeyValuePair<string, string> parameter in OidcFixtures.Query(address))
         {
             Parameters.TryAdd(parameter.Key, parameter.Value);

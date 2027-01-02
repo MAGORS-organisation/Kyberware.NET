@@ -27,8 +27,8 @@ internal static class OidcFixtures
     /// <summary>The public client of the CLI.</summary>
     public const string ClientId = "kyberware-cli";
 
-    /// <summary>The audience the server expects in a token.</summary>
-    public const string Audience = "kyberware-api";
+    /// <summary>The audience the server expects in a token: its own address.</summary>
+    public const string Audience = CliHarness.Server;
 
     /// <summary>The account the tokens name.</summary>
     public const string Account = "alice@example.com";

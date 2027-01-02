@@ -14,7 +14,7 @@ public sealed class ServerSignInTests
         using CliHarness cli = new();
 
         ServerSignIn server = ServerSignIn.From(
-            Config(authority: " " + OidcFixtures.Authority + " ", clientId: " kyberware-cli ", audience: " kyberware-api "),
+            Config(authority: " " + OidcFixtures.Authority + " ", clientId: " kyberware-cli ", audience: " https://go.example.test "),
             Address,
             cli.CreateContext("login").Output);
 

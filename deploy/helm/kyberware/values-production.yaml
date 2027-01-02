@@ -120,7 +120,7 @@ control:
     oidc:
       authority: ""       # CHANGE ME: https://login.example.com/realms/kyberware
       clientId: ""        # CHANGE ME
-      audience: ""        # CHANGE ME
+      audience: ""        # CHANGE ME: https://control.example.com, the address of ingress.controlHost
       requireHttpsMetadata: true
     analytics:
       provider: postgres  # clickhouse when externalClickHouse.connectionString is set

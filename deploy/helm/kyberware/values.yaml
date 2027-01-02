@@ -582,6 +582,10 @@ control:
     oidc:
       authority: ""
       clientId: ""
+      # The value that `aud` must have in each access token. Use the address that your users give with
+      # `kyberware login --server`, for example https://control.example.com. No other server then accepts the token. With a
+      # different value, for example an application ID of Microsoft Entra ID, the CLI client asks the user at the first
+      # sign-in.
       audience: ""
       requireHttpsMetadata: true
     analytics:
